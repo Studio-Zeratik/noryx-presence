@@ -40,7 +40,7 @@
     "@resvg/resvg-js": "^2.6.2",
     "discord.js": "^14.28.1",
     "hono": "^4.13.23",
-    "ws": "^8.22.1"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
