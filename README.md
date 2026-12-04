@@ -86,8 +86,9 @@ The [card generator](https://noryxbot.com/presence/) on the site builds the line
 
 ## Overlay for OBS
 
-A page with a transparent background that shows the card and refreshes it every 5 seconds, without
-flickering. In OBS (or Streamlabs), add a **Browser source** with this address, then set its width
+A page with a transparent background that shows the card and redraws it the moment something changes
+(a new song, a game that starts), without flickering. With Spotify, the time and the bar keep moving by
+themselves, second by second. In OBS (or Streamlabs), add a **Browser source** with this address, then set its width
 (460 for the card, 340 for `compact`): the card fills it.
 
 ```text

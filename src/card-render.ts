@@ -17,7 +17,7 @@ export type Hidden = 'activity' | 'spotify' | 'elapsed' | 'art' | 'custom';
 export interface CardPresence {
   discord_user: { display_name: string; avatar_url: string };
   discord_status: Status;
-  spotify: { song: string; artist: string; album_art_url: string | null; timestamps: { start?: number; end?: number } | null } | null;
+  spotify: { song: string; artist: string; album?: string | null; album_art_url: string | null; timestamps: { start?: number; end?: number } | null } | null;
   custom_status: { text: string | null; emoji: { name: string | null; id: string | null } | null } | null;
   activities: {
     type: number;
@@ -221,8 +221,12 @@ export function renderCard(p: CardPresence, o: CardOptions, images: { avatar: st
     if (s?.start && s.end && s.end > s.start) {
       const ratio = Math.min(1, Math.max(0, (now - s.start) / (s.end - s.start)));
       const width = art ? 236 : 316;
+      const filled = Math.max(3, width * ratio);
+      const left = Math.max(0, s.end - now) / 1000;
+      // The bar keeps filling by itself until the song ends
+      const grow = left > 0 ? `<animate attributeName="width" from="${filled.toFixed(2)}" to="${width}" dur="${left.toFixed(2)}s" fill="freeze"/>` : '';
       progress = `<rect x="${x}" y="114" width="${width}" height="3" rx="1.5" fill="${pal.ink}" fill-opacity=".1"/>
-  <rect x="${x}" y="114" width="${Math.max(3, Math.round(width * ratio))}" height="3" rx="1.5" fill="${accent}"/>`;
+  <rect x="${x}" y="114" width="${filled.toFixed(2)}" height="3" rx="1.5" fill="${accent}">${grow}</rect>`;
     }
   } else if (game) {
     label = verbOf(game, o.lang);
@@ -312,6 +316,27 @@ export function clock(ms: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+/** How many seconds of a song the card counts by itself (longer tracks stop counting there until the next refresh) */
+const CLOCK_SECONDS = 900;
+
+/**
+ * The time played, counting up second by second without any script: one small text per second, each shown for its
+ * own second (SMIL, which browsers and OBS play inside an <img>). A renderer that does not animate (PNG) shows the
+ * time the card was drawn at.
+ */
+function runningClock(x: number, y: number, done: number, total: number, fill: string): string {
+  const attrs = `x="${x}" y="${y}" font-family="${FONT}" font-size="10" fill="${fill}"`;
+  const first = Math.floor(done / 1000);
+  const last = Math.min(Math.floor(total / 1000), first + CLOCK_SECONDS);
+  if (last <= first) return `<text ${attrs}>${clock(done)}</text>`;
+  const at = (second: number) => ((second * 1000 - done) / 1000).toFixed(2);
+  const parts = [`<text ${attrs}>${clock(done)}<set attributeName="visibility" to="hidden" begin="${at(first + 1)}s"/></text>`];
+  for (let sec = first + 1; sec <= last; sec++) {
+    parts.push(`<text ${attrs} visibility="hidden">${clock(sec * 1000)}<set attributeName="visibility" to="visible" begin="${at(sec)}s"${sec < last ? ' dur="1s"' : ''}/></text>`);
+  }
+  return parts.join('');
+}
+
 /** A small Spotify-style mark: a green disc with three arcs */
 function spotifyMark(x: number, y: number, theme: Theme): string {
   const green = theme === 'dark' ? '#1ED760' : '#1DB954';
@@ -345,20 +370,28 @@ function renderSpotify(p: CardPresence, o: CardOptions, images: { avatar: string
     if (s?.start && s.end && s.end > s.start) {
       const total = s.end - s.start;
       const done = Math.min(total, Math.max(0, now - s.start));
+      const left = (total - done) / 1000;
+      const filled = Math.max(4, (width * done) / total);
+      // The bar keeps filling by itself until the song ends, wherever the card is shown (an <img> plays it too)
+      const grow = left > 0 ? `<animate attributeName="width" from="${filled.toFixed(2)}" to="${width}" dur="${left.toFixed(2)}s" fill="freeze"/>` : '';
       bar = `<rect x="${x}" y="80" width="${width}" height="4" rx="2" fill="${pal.ink}" fill-opacity=".1"/>
-  <rect x="${x}" y="80" width="${Math.max(4, Math.round((width * done) / total))}" height="4" rx="2" fill="${accent}"/>${
+  <rect x="${x}" y="80" width="${filled.toFixed(2)}" height="4" rx="2" fill="${accent}">${grow}</rect>${
     o.hide.has('elapsed')
       ? ''
       : `
-  <text x="${x}" y="99" font-family="${FONT}" font-size="10" fill="${pal.faint}">${clock(done)}</text>
+  ${runningClock(x, 99, done, total, pal.faint)}
   <text x="${x + width}" y="99" text-anchor="end" font-family="${FONT}" font-size="10" fill="${pal.faint}">${clock(total)}</text>`
   }`;
     }
+    const artist = song.artist.replace(/;/g, ',');
+    // The album, when it says more than the song's own name (a single is often named after its song)
+    const album = song.album && song.album.trim().toLowerCase() !== song.song.trim().toLowerCase() ? song.album.trim() : '';
+    const by = artist && album ? `${artist} · ${album}` : artist || album;
     body = `${art}
   ${spotifyMark(x + 7, 31, o.theme)}
   <text x="${x + 20}" y="35" font-family="${FONT}" font-size="9.5" font-weight="700" letter-spacing="1" fill="${accent}">${escapeXml(t.onSpotify.toUpperCase())}</text>
   <text x="${x}" y="56" font-family="${FONT}" font-size="16" font-weight="800" fill="${pal.text}">${escapeXml(clip(song.song, max))}</text>
-  <text x="${x}" y="72" font-family="${FONT}" font-size="12" fill="${pal.muted}">${escapeXml(clip(song.artist.replace(/;/g, ','), max + 8))}</text>
+  <text x="${x}" y="72" font-family="${FONT}" font-size="12" fill="${pal.muted}">${escapeXml(clip(by, max + 8))}</text>
   ${bar}`;
   } else {
     body = `${art}

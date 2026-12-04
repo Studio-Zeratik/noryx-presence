@@ -181,6 +181,43 @@ test('Spotify card: the song with its progress, or a calm message when nothing p
   assert.doesNotMatch(await presenceCard(playing, q('size=spotify&hide=elapsed')), />1:0[45]</);
 });
 
+test('Spotify card: the album, and a time and a bar that keep moving by themselves until the song ends', async () => {
+  const { parseCardOptions } = await import('../src/card.ts');
+  const { renderCard } = await import('../src/card-render.ts');
+  const o = parseCardOptions(new URLSearchParams('size=spotify&lang=en'));
+  const now = 1_000_000_000_000;
+  const song = (album: string | null, start: number, end: number) => ({
+    discord_user: { display_name: 'Test', avatar_url: '' }, discord_status: 'online' as const, custom_status: null, activities: [],
+    spotify: { song: 'Song', artist: 'Artist A; Artist B', album, album_art_url: null, timestamps: { start, end } },
+  });
+  // 1 min 05.4 s played of 3 min 05: the next second starts 0.6 s later, the last one is 3:05
+  const svg = renderCard(song('Album', now - 65_400, now + 119_600), o, { avatar: null, art: null }, now);
+  assert.match(svg, /Artist A, Artist B · Album/);
+  assert.ok(svg.includes('>1:05<set attributeName="visibility" to="hidden" begin="0.60s"/>'), 'the time drawn first hides when its second is over');
+  assert.ok(svg.includes('visibility="hidden">1:06<set attributeName="visibility" to="visible" begin="0.60s" dur="1s"/>'));
+  assert.ok(svg.includes('visibility="hidden">3:05<set attributeName="visibility" to="visible" begin="119.60s"/>'), 'the last second stays');
+  assert.doesNotMatch(svg, />3:06</);
+  assert.match(svg, /<animate attributeName="width" from="[0-9.]+" to="324" dur="119[.]60s" fill="freeze"/);
+  // A single named after its song: the album adds nothing
+  assert.doesNotMatch(renderCard(song('song ', now - 1000, now + 5000), o, { avatar: null, art: null }, now), /·/);
+  // A song that is over: nothing left to count
+  assert.doesNotMatch(renderCard(song(null, now - 9000, now - 1000), o, { avatar: null, art: null }, now), /<set |<animate /);
+  // A very long track counts 15 minutes ahead, not hours
+  const long = renderCard(song(null, now, now + 3 * 3_600_000), o, { avatar: null, art: null }, now);
+  assert.equal(long.match(/<set /g)!.length, 901);
+  // The full card's bar moves too
+  assert.match(renderCard(song(null, now - 1000, now + 5000), { ...o, size: 'card' }, { avatar: null, art: null }, now), /<animate attributeName="width"/);
+});
+
+test('cards are kept 30 seconds by browsers, 5 when a song is counting on them', async () => {
+  const t = new PresenceTracker();
+  t.join(USER.id, NORYX, buildPresence(USER, { status: 'online', activities: [{ name: 'Minecraft', type: 0 }] }));
+  const app = presenceRoutes(t);
+  assert.equal((await app.request(`/users/${USER.id}/card.svg`)).headers.get('cache-control'), 'public, max-age=30');
+  t.set(USER.id, buildPresence(USER, { ...spotify, activities: [{ ...spotify.activities[0]!, timestamps: { start: Date.now() - 1000, end: Date.now() + 60_000 } }] }));
+  assert.equal((await app.request(`/users/${USER.id}/card.svg?size=spotify`)).headers.get('cache-control'), 'public, max-age=5');
+});
+
 test('PNG card: a real PNG image, also for people who are not tracked', async () => {
   const t = new PresenceTracker();
   t.join(USER.id, NORYX, buildPresence(USER, { status: 'online', activities: [{ name: 'Minecraft', type: 0 }] }));
@@ -208,6 +245,10 @@ test('overlay: transparent page that refreshes the card, locked down by its own 
   assert.match(html, /background: transparent/);
   assert.match(html, /card\.svg\?lang=fr&amp;accent=blue&amp;size=spotify|card\.svg\?lang=fr&accent=blue&size=spotify/);
   assert.ok(html.includes(`nonce="${nonce}"`));
+  // It listens to the live socket for that person only, and the CSP lets it reach this host's socket and nothing else
+  assert.match(html, /subscribe_to_id: id/);
+  assert.ok(html.includes(`var id = "${USER.id}";`));
+  assert.match(csp, /connect-src 'self' wss:[/][/][a-z0-9.:-]+ ws:[/][/][a-z0-9.:-]+;/);
   assert.equal((await app.request('/users/abc/overlay')).status, 400);
 });
 

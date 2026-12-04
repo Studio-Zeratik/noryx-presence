@@ -54,34 +54,39 @@ export function presenceRoutes(tracker: PresenceTracker) {
   });
 
   /** The card for an id (or the "not tracked" card), as SVG text */
-  const cardFor = async (id: string, opts: CardOptions): Promise<{ svg: string; found: boolean }> => {
+  const cardFor = async (id: string, opts: CardOptions): Promise<{ svg: string; found: boolean; cache: string }> => {
     const data = SNOWFLAKE.test(id) ? tracker.get(id) : null;
-    return data ? { svg: await presenceCard(data, opts), found: true } : { svg: notTrackedCard(opts), found: false };
+    // A card with a song on it counts the seconds from the moment it was drawn: a copy kept 30 seconds would run late
+    const cache = `public, max-age=${data?.spotify?.timestamps?.end ? 5 : 30}`;
+    return data ? { svg: await presenceCard(data, opts), found: true, cache } : { svg: notTrackedCard(opts), found: false, cache };
   };
   // Options: ?lang=en|fr&theme=dark|light&accent=lime|coral|blue|violet|pink|cyan&size=card|compact|spotify&hide=activity,spotify,elapsed,art,custom
   const optionsOf = (c: { req: { query(name: string): string | undefined } }) => parseCardOptions({ get: (name) => c.req.query(name) });
 
   app.get('/users/:id/card.svg', async (c) => {
-    const { svg, found } = await cardFor(c.req.param('id'), optionsOf(c));
+    const { svg, found, cache } = await cardFor(c.req.param('id'), optionsOf(c));
     c.header('Content-Type', 'image/svg+xml; charset=utf-8');
-    c.header('Cache-Control', 'public, max-age=30');
+    c.header('Cache-Control', cache);
     c.header('Content-Security-Policy', "default-src 'none'; img-src data:; style-src 'unsafe-inline'");
     return c.body(svg, found ? 200 : 404);
   });
 
   app.get('/users/:id/card.png', async (c) => {
-    const { svg, found } = await cardFor(c.req.param('id'), optionsOf(c));
+    const { svg, found, cache } = await cardFor(c.req.param('id'), optionsOf(c));
     c.header('Content-Type', 'image/png');
-    c.header('Cache-Control', 'public, max-age=30');
+    c.header('Cache-Control', cache);
     return c.body(new Uint8Array(svgToPng(svg)), found ? 200 : 404);
   });
 
   app.get('/users/:id/overlay', (c) => {
     const id = c.req.param('id');
     if (!SNOWFLAKE.test(id)) return c.text('Not a Discord user ID', 400);
-    const { html, nonce } = overlayPage(optionsOf(c));
+    const { html, nonce } = overlayPage(optionsOf(c), id);
+    // 'self' covers the live socket in current browsers; the address is spelled out for the older ones OBS may embed
+    const host = (c.req.header('host') ?? new URL(c.req.url).host).toLowerCase();
+    const socket = /^[a-z0-9.-]+(:[0-9]+)?$/.test(host) ? ` wss://${host} ws://${host}` : '';
     c.header('Cache-Control', 'no-store');
-    c.header('Content-Security-Policy', `default-src 'none'; img-src 'self'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'`);
+    c.header('Content-Security-Policy', `default-src 'none'; img-src 'self'; connect-src 'self'${socket}; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'`);
     return c.html(html);
   });
 
