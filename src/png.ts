@@ -11,7 +11,7 @@ const FONTS = ['Poppins-Bold.ttf', 'Poppins-SemiBold.ttf', 'Poppins-Regular.ttf'
 
 /** Recent conversions, so a card shown on a busy page is only drawn once every few seconds */
 const cache = new Map<string, { png: Buffer; at: number }>();
-const CACHE_MS = 15_000;
+const CACHE_MS = 5_000;
 const CACHE_MAX = 300;
 
 /** The font has no emoji: they are left out of the PNG instead of showing as empty squares (images are base64, untouched) */
@@ -19,8 +19,12 @@ export function withoutEmoji(svg: string): string {
   return svg.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}]/gu, '').replace(/ +</g, '<');
 }
 
-export function svgToPng(svg: string, scale = 2): Buffer {
-  const hit = cache.get(svg);
+/**
+ * `key` names what the picture shows (who, which options, which state). Without it the SVG text itself is the key,
+ * which never matches twice while a song plays: its progress bar moves at every request.
+ */
+export function svgToPng(svg: string, scale = 2, key = svg): Buffer {
+  const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.png;
   const png = new Resvg(withoutEmoji(svg), {
     fitTo: { mode: 'zoom', value: scale },
@@ -28,7 +32,8 @@ export function svgToPng(svg: string, scale = 2): Buffer {
   })
     .render()
     .asPng();
-  cache.set(svg, { png, at: Date.now() });
+  cache.delete(key);
+  cache.set(key, { png, at: Date.now() });
   if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
   return png;
 }

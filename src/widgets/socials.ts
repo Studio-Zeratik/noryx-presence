@@ -2,7 +2,7 @@
  * Social banner for streams (OBS, Streamlabs…): a small animated banner on a transparent background that shows
  * your networks one after the other. Free, no account: everything is in the address, nothing is stored.
  *
- *   /v1/widgets/socials?twitch=YourName&youtube=YourName|Main channel&discord=Your server&every=30&lang=en
+ *   /v1/widgets/socials?twitch=YourName&youtube=YourName|Main channel&discord=Your server&every=20&lang=en
  *
  * - One parameter per network (twitch, kick, youtube, tiktok, instagram, x, facebook, discord, threads, bluesky,
  *   github, steam), in the order wanted, repeated for several accounts. "Name|Line" adds a small line under it.

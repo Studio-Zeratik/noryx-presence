@@ -308,3 +308,85 @@ test('social banner: every part works alone (one network, Spotify only, Discord 
   assert.deepEqual(q('youtube=YourName').entries.map((e) => e.network), ['youtube']);
   assert.deepEqual(q('id=100000000000000001&live=discord').live, ['discord']);
 });
+
+test('a wide or long name is cut by what it takes on the card, never in the middle of a character', async () => {
+  const { clip } = await import('../src/card-render.ts');
+  assert.equal(clip('yukomifps', 24), 'yukomifps');
+  assert.ok([...clip('W'.repeat(24), 24)].length < 18, 'capitals take more room');
+  assert.ok([...clip('日本語'.repeat(8), 24)].length <= 13, 'wide characters count double');
+  const cut = clip('😀'.repeat(30), 10);
+  assert.ok(!cut.includes('�') && cut.endsWith('…'));
+  assert.equal(escapeXml('a\u0000b\u0008c'), 'abc');
+});
+
+test('the Spotify card of someone who is not tracked keeps the Spotify size', () => {
+  const svg = notTrackedCard({ lang: 'en', theme: 'dark', accent: 'lime', size: 'spotify', hide: new Set() });
+  assert.match(svg, /width="460"/);
+  assert.match(svg, /height="112"/);
+});
+
+test('reading a server again removes whoever left meanwhile', async () => {
+  const { PresenceTracker } = await import('../src/tracker.ts');
+  const { buildPresence } = await import('../src/snapshot.ts');
+  const tracker = new PresenceTracker();
+  const person = (id: string) => buildPresence({ id, username: `u${id}`, globalName: null, avatar: null, bot: false }, null);
+  tracker.join('111111111111111111', 'g1', person('111111111111111111'));
+  tracker.join('222222222222222222', 'g1', person('222222222222222222'));
+  tracker.join('222222222222222222', 'g2', person('222222222222222222'));
+  tracker.join('333333333333333333', 'g1', person('333333333333333333'));
+  const removed: string[] = [];
+  tracker.on('remove', (id) => removed.push(id));
+  tracker.syncGuild('g1', new Set(['111111111111111111']));
+  assert.deepEqual(removed, ['333333333333333333']);
+  assert.ok(tracker.get('222222222222222222'), 'still in another allowed server');
+  assert.equal(tracker.get('333333333333333333'), null);
+});
+
+test('the live socket survives anything a client sends', async () => {
+  const { createServer } = await import('node:http');
+  const { WebSocket } = await import('ws');
+  const { connect } = await import('node:net');
+  const { attachPresenceSocket } = await import('../src/socket.ts');
+  const { PresenceTracker } = await import('../src/tracker.ts');
+  const server = createServer();
+  const live = attachPresenceSocket(server, new PresenceTracker());
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as { port: number }).port;
+  const closedWith = (payload: string) =>
+    new Promise<number>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/socket`);
+      ws.on('open', () => ws.send(payload));
+      ws.on('close', (code) => resolve(code));
+      ws.on('error', reject);
+    });
+  try {
+    assert.equal(await closedWith('null'), 4002);
+    assert.equal(await closedWith('[]'), 4002);
+    assert.equal(await closedWith('{"op":2,"d":null}'), 4002);
+    assert.equal(await closedWith('{"op":2,"d":{"subscribe_to_ids":[]}}'), 4006);
+    // An upgrade for another address, or one that can't be read, is closed right away
+    for (const target of ['/other', '//']) {
+      const answer = await new Promise<string>((resolve, reject) => {
+        const s = connect(port, '127.0.0.1', () => s.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`));
+        let got = '';
+        s.on('data', (d) => (got += d));
+        s.on('close', () => resolve(got));
+        s.on('error', reject);
+      });
+      assert.match(answer, /^HTTP\/1\.1 404/);
+    }
+    // Too many messages in a row
+    const flood = await new Promise<number>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/socket`);
+      ws.on('open', () => {
+        for (let i = 0; i < 40; i++) ws.send('{"op":3}');
+      });
+      ws.on('close', (code) => resolve(code));
+      ws.on('error', reject);
+    });
+    assert.equal(flood, 4008);
+  } finally {
+    live.close();
+    await new Promise((r) => server.close(r));
+  }
+});

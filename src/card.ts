@@ -33,12 +33,35 @@ export function activityLine(p: PresenceData, lang: Lang): string {
 
 const IMAGE_HOSTS = ['https://cdn.discordapp.com/', 'https://media.discordapp.net/', 'https://i.scdn.co/'];
 const imageCache = new Map<string, { data: string; at: number }>();
+/** The pictures kept never take more than this, however many there are */
+const IMAGE_CACHE_BYTES = 64_000_000;
+const IMAGE_CACHE_MS = 600_000;
+let imageBytes = 0;
+
+function forgetImage(url: string) {
+  const old = imageCache.get(url);
+  if (!old) return;
+  imageBytes -= old.data.length;
+  imageCache.delete(url);
+}
+
+function keepImage(url: string, data: string) {
+  forgetImage(url);
+  const now = Date.now();
+  // The oldest are first: the ones past their time go, then as many as it takes to stay under the limits
+  for (const [key, entry] of imageCache) {
+    if (now - entry.at < IMAGE_CACHE_MS && imageBytes + data.length <= IMAGE_CACHE_BYTES && imageCache.size < 3_000) break;
+    forgetImage(key);
+  }
+  imageCache.set(url, { data, at: now });
+  imageBytes += data.length;
+}
 
 /** An image as a data URI (cached 10 minutes). Only Discord's and Spotify's CDNs are ever fetched. */
 export async function imageData(url: string | null | undefined): Promise<string | null> {
   if (!url || !IMAGE_HOSTS.some((h) => url.startsWith(h))) return null;
   const hit = imageCache.get(url);
-  if (hit && Date.now() - hit.at < 600_000) return hit.data;
+  if (hit && Date.now() - hit.at < IMAGE_CACHE_MS) return hit.data;
   try {
     const src = url.startsWith('https://cdn.discordapp.com/avatars/') ? url.replace(/\.gif\?/, '.png?').replace(/size=\d+/, 'size=128') : url;
     const res = await fetch(src, { signal: AbortSignal.timeout(5_000) });
@@ -48,8 +71,7 @@ export async function imageData(url: string | null | undefined): Promise<string 
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length > 400_000) return null;
     const data = `data:${type};base64,${buf.toString('base64')}`;
-    imageCache.set(url, { data, at: Date.now() });
-    if (imageCache.size > 3_000) imageCache.delete(imageCache.keys().next().value!);
+    keepImage(url, data);
     return data;
   } catch {
     return null;

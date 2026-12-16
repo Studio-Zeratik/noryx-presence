@@ -1,5 +1,5 @@
 /**
- * NoryxBot Presence: a second Discord application, run by the same program as NoryxBot.
+ * NoryxBot Presence: its own Discord application and its own program, apart from NoryxBot.
  * It is only on the allowed servers (NoryxBot's and Studio Zératik's) and has the two privileged
  * intents the main NoryxBot doesn't need: Server Members and Presence.
  * Joining one of those servers is the opt-in; leaving all of them stops tracking.
@@ -43,16 +43,23 @@ export async function startPresenceBot(cfg: PresenceConfig, tracker: PresenceTra
   const allowed = new Set(cfg.guildIds);
   const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildPresences] });
 
+  /** True once the first full load is done */
+  let loaded = false;
+
   const track = (m: GuildMember) => {
     if (m.user.bot || !allowed.has(m.guild.id)) return;
     tracker.join(m.id, m.guild.id, buildPresence(toUser(m.user), toPresence(m.presence)));
   };
 
-  /** Loads every member of an allowed server (at startup, or when the bot is invited later) */
+  /**
+   * Loads every member of an allowed server (at startup, when the bot is invited later, and after each reconnection).
+   * Whoever is no longer in the list has left: Discord doesn't replay departures missed while the connection was down.
+   */
   const loadGuild = async (guild: Guild) => {
     try {
       const members = await guild.members.fetch({ withPresences: true });
       members.forEach(track);
+      tracker.syncGuild(guild.id, new Set(members.filter((m) => !m.user.bot).keys()));
       log.info(`${guild.name}: ${members.filter((m) => !m.user.bot).size} member(s) tracked`);
     } catch (err) {
       log.error(`Could not read the members of ${guild.name}`, err);
@@ -76,7 +83,25 @@ export async function startPresenceBot(cfg: PresenceConfig, tracker: PresenceTra
       }
     }
     log.info(`Online as ${c.user.tag}, tracking ${tracker.size} person(s)`);
+    loaded = true;
   });
+
+  // After a reconnection, what happened meanwhile (departures, arrivals, status changes) is read again
+  let reloading = false;
+  const reload = async () => {
+    if (!loaded || reloading) return;
+    reloading = true;
+    try {
+      for (const id of cfg.guildIds) {
+        const guild = client.guilds.cache.get(id);
+        if (guild?.available) await loadGuild(guild);
+      }
+    } finally {
+      reloading = false;
+    }
+  };
+  client.on(Events.ShardResume, () => void reload());
+  client.on(Events.ShardReady, () => void reload());
 
   client.on(Events.PresenceUpdate, (_old, now) => {
     if (!now.guild || !allowed.has(now.guild.id) || !now.user || now.user.bot) return;

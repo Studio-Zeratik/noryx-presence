@@ -1,5 +1,5 @@
 /**
- * Small logger: one line per message, with the time, level and area (discord, twitch…).
+ * Small logger: one line per message, with the time, level and area (presence, presence-ws…).
  * Lines go to standard output, for whatever runs the service to keep.
  * Never log tokens or message contents.
  */
