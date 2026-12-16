@@ -9,7 +9,7 @@
  *   client → { op: 3 }                                                 Heartbeat, at least every interval
  *   client → { op: 4, d: { unsubscribe_from_id } }                     Unsubscribe
  *
- * Limits: 50 people per connection, 20 connections per address, small messages only.
+ * Limits: 50 people per connection, 20 connections per address, small messages only, 30 messages per 10 seconds.
  * subscribe_to_all is not offered: only people someone asked for are sent.
  */
 import type { IncomingMessage, Server } from 'node:http';
@@ -26,6 +26,11 @@ const MAX_IDS = 50;
 const MAX_PER_IP = 20;
 const MAX_MESSAGE = 4_096;
 const SNOWFLAKE = /^\d{17,20}$/;
+/** A client that sends more than this in 10 seconds is cut off (a heartbeat is one message every 30 seconds) */
+const MAX_MESSAGES = 30;
+const MESSAGE_WINDOW_MS = 10_000;
+/** A client that stops reading is cut off once this much is waiting for it */
+const MAX_WAITING_BYTES = 1_000_000;
 
 interface Client {
   ws: WebSocket;
@@ -35,6 +40,9 @@ interface Client {
   /** Subscribed to a single id (INIT_STATE is then the presence itself, like Lanyard) */
   single: boolean;
   lastBeat: number;
+  /** Messages received since `windowAt` */
+  messages: number;
+  windowAt: number;
 }
 
 export function attachPresenceSocket(server: Server, tracker: PresenceTracker, path = '/socket') {
@@ -43,12 +51,25 @@ export function attachPresenceSocket(server: Server, tracker: PresenceTracker, p
   const perIp = new Map<string, number>();
 
   const send = (c: Client, msg: unknown) => {
-    if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify(msg));
+    if (c.ws.readyState !== c.ws.OPEN) return;
+    if (c.ws.bufferedAmount > MAX_WAITING_BYTES) return c.ws.terminate();
+    c.ws.send(JSON.stringify(msg));
   };
   const closeWith = (c: Client, code: number, reason: string) => c.ws.close(code, reason);
 
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    if (new URL(req.url ?? '/', 'http://x').pathname !== path) return; // other upgrades are not ours
+    // Nothing else here accepts an upgrade: any other address (or one that can't be read) is closed, never left open
+    let ours = false;
+    try {
+      ours = new URL(req.url ?? '/', 'http://x').pathname === path;
+    } catch {
+      ours = false;
+    }
+    if (!ours) {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+      socket.destroy();
+      return;
+    }
     const ip = String(req.headers['cf-connecting-ip'] ?? req.socket.remoteAddress ?? 'unknown');
     if ((perIp.get(ip) ?? 0) >= MAX_PER_IP) {
       socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
@@ -59,18 +80,27 @@ export function attachPresenceSocket(server: Server, tracker: PresenceTracker, p
   });
 
   wss.on('connection', (ws: WebSocket, ip: string) => {
-    const c: Client = { ws, ip, ids: null, single: false, lastBeat: Date.now() };
+    const c: Client = { ws, ip, ids: null, single: false, lastBeat: Date.now(), messages: 0, windowAt: Date.now() };
     clients.add(c);
     perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
     send(c, { op: 1, d: { heartbeat_interval: HEARTBEAT_MS } });
 
-    ws.on('message', (raw) => {
-      let msg: { op?: number; d?: Record<string, unknown> };
+    const onMessage = (raw: unknown) => {
+      const now = Date.now();
+      if (now - c.windowAt > MESSAGE_WINDOW_MS) {
+        c.windowAt = now;
+        c.messages = 0;
+      }
+      if (++c.messages > MAX_MESSAGES) return closeWith(c, 4008, 'rate_limited');
+      let parsed: unknown;
       try {
-        msg = JSON.parse(String(raw));
+        parsed = JSON.parse(String(raw));
       } catch {
         return closeWith(c, 4002, 'invalid_payload');
       }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return closeWith(c, 4002, 'invalid_payload');
+      const msg = parsed as { op?: number; d?: Record<string, unknown> | null };
+      if (msg.d !== undefined && (msg.d === null || typeof msg.d !== 'object')) return closeWith(c, 4002, 'invalid_payload');
       if (msg.op === 3) {
         c.lastBeat = Date.now();
         return;
@@ -102,6 +132,15 @@ export function attachPresenceSocket(server: Server, tracker: PresenceTracker, p
         return;
       }
       closeWith(c, 4004, 'unknown_opcode');
+    };
+    // Whatever a client sends, a mistake here closes that one connection and never stops the service
+    ws.on('message', (raw) => {
+      try {
+        onMessage(raw);
+      } catch (err) {
+        log.error('A message could not be handled', err);
+        ws.terminate();
+      }
     });
 
     ws.on('close', () => {

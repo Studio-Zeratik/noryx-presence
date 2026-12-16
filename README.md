@@ -157,7 +157,8 @@ change the address. Someone who hasn't joined one of the servers gets a `404` wi
 | `GET /v1/users/:id/overlay` | Live overlay for OBS (transparent page) |
 | `GET /v1/widgets/socials` | Social banner for streams |
 | `GET /v1` | Service information |
-| `GET /health` | `{ "ok": true }`, for monitoring |
+| `GET /v1/fonts/:file` | The font the overlays use (Poppins, OFL) |
+| `GET /health` | `{ "ok": true, "tracked": 73 }`, for monitoring |
 | `WS /socket` | Live updates |
 
 ## Real time (WebSocket)
@@ -186,7 +187,7 @@ ws.onclose = () => clearInterval(beat);
 | client → server | `{ "op": 3 }` heartbeat, at least every `heartbeat_interval` |
 | client → server | `{ "op": 4, "d": { "unsubscribe_from_id": "ID" } }` |
 
-Close codes: `4001` heartbeat timeout, `4002` invalid message, `4004` unknown op, `4006` invalid subscription.
+Close codes: `4001` heartbeat timeout, `4002` invalid message, `4004` unknown op, `4006` invalid subscription, `4008` too many messages (more than 30 in 10 seconds). A 21st connection from the same address is refused with HTTP 429.
 More in [`examples/`](examples/).
 
 ## Limits

@@ -60,6 +60,11 @@ export class PresenceTracker extends EventEmitter<TrackerEvents> {
     }
   }
 
+  /** The full member list of `guildId` was just read again: anyone no longer in it has left. */
+  syncGuild(guildId: string, memberIds: ReadonlySet<string>): void {
+    for (const [userId, guilds] of [...this.memberships]) if (guilds.has(guildId) && !memberIds.has(userId)) this.leave(userId, guildId);
+  }
+
   /** NoryxBot Presence lost access to a whole server: everyone only there is removed. */
   dropGuild(guildId: string): void {
     for (const userId of [...this.memberships.keys()]) this.leave(userId, guildId);

@@ -42,7 +42,7 @@ export function presenceRoutes(tracker: PresenceTracker) {
   });
 
   app.get('/', (c) =>
-    c.json({ name: 'NoryxBot Presence', by: 'Studio Zératik', tracked: tracker.size, docs: 'https://noryxbot.com/presence/', source: 'https://github.com/Studio-Zeratik/noryx-presence', licence: 'AGPL-3.0', endpoints: ['/v1/users/:id', '/v1/users/:id/card.svg', '/v1/users/:id/card.png', '/v1/users/:id/overlay', '/v1/widgets/socials', '/socket'] }),
+    c.json({ name: 'NoryxBot Presence', by: 'Studio Zératik', tracked: tracker.size, docs: 'https://noryxbot.com/presence/', source: 'https://github.com/Studio-Zeratik/noryx-presence', licence: 'AGPL-3.0', endpoints: ['/v1/users/:id', '/v1/users/:id/card.svg', '/v1/users/:id/card.png', '/v1/users/:id/overlay', '/v1/widgets/socials', '/v1/fonts/:file', '/socket'] }),
   );
 
   app.get('/users/:id', (c) => {
@@ -54,11 +54,13 @@ export function presenceRoutes(tracker: PresenceTracker) {
   });
 
   /** The card for an id (or the "not tracked" card), as SVG text */
-  const cardFor = async (id: string, opts: CardOptions): Promise<{ svg: string; found: boolean; cache: string }> => {
+  const cardFor = async (id: string, opts: CardOptions): Promise<{ svg: string; found: boolean; cache: string; key: string }> => {
     const data = SNOWFLAKE.test(id) ? tracker.get(id) : null;
     // A card with a song on it counts the seconds from the moment it was drawn: a copy kept 30 seconds would run late
     const cache = `public, max-age=${data?.spotify?.timestamps?.end ? 5 : 30}`;
-    return data ? { svg: await presenceCard(data, opts), found: true, cache } : { svg: notTrackedCard(opts), found: false, cache };
+    // What the picture shows: the same person, options and state give the same picture
+    const key = [data ? id : 'none', data?.updated_at ?? 0, opts.lang, opts.theme, opts.accent, opts.size, [...opts.hide].sort().join(',')].join('|');
+    return data ? { svg: await presenceCard(data, opts), found: true, cache, key } : { svg: notTrackedCard(opts), found: false, cache, key };
   };
   // Options: ?lang=en|fr&theme=dark|light&accent=lime|coral|blue|violet|pink|cyan&size=card|compact|spotify&hide=activity,spotify,elapsed,art,custom
   const optionsOf = (c: { req: { query(name: string): string | undefined } }) => parseCardOptions({ get: (name) => c.req.query(name) });
@@ -72,10 +74,10 @@ export function presenceRoutes(tracker: PresenceTracker) {
   });
 
   app.get('/users/:id/card.png', async (c) => {
-    const { svg, found, cache } = await cardFor(c.req.param('id'), optionsOf(c));
+    const { svg, found, cache, key } = await cardFor(c.req.param('id'), { ...optionsOf(c), still: true });
     c.header('Content-Type', 'image/png');
     c.header('Cache-Control', cache);
-    return c.body(new Uint8Array(svgToPng(svg)), found ? 200 : 404);
+    return c.body(new Uint8Array(svgToPng(svg, 2, key)), found ? 200 : 404);
   });
 
   app.get('/users/:id/overlay', (c) => {

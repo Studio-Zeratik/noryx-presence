@@ -35,6 +35,8 @@ export interface CardOptions {
   accent: Accent;
   size: Size;
   hide: Set<Hidden>;
+  /** The card is drawn once as a still picture (PNG): nothing that only an animation would show is added */
+  still?: boolean;
 }
 
 export const ACCENTS = {
@@ -105,10 +107,32 @@ const PALETTE = {
 const FONT = "Poppins, 'Segoe UI', Inter, system-ui, sans-serif";
 
 export function escapeXml(s: string): string {
-  return s.replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]!);
+  // Characters XML refuses outright would break the whole picture: they are dropped
+  return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]!);
 }
 
-const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, Math.max(1, max - 1))}…` : s);
+/** Characters twice as wide as a Latin letter (Chinese, Japanese, Korean, full-width forms, emoji) */
+const WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
+const widthOf = (ch: string) => (WIDE.test(ch) ? 2 : /[MW@%]/.test(ch) ? 1.5 : /[A-Z]/.test(ch) ? 1.15 : 1);
+
+/**
+ * Cuts a text to about `max` letters wide, counted by what a reader sees: a whole character is never split,
+ * and wide characters and capitals take the room they really use.
+ */
+export function clip(s: string, max: number): string {
+  const chars = [...s];
+  let total = 0;
+  for (const ch of chars) total += widthOf(ch);
+  if (total <= max) return s;
+  let used = 0;
+  let out = '';
+  for (const ch of chars) {
+    used += widthOf(ch);
+    if (used > max - 1 && out) break;
+    out += ch;
+  }
+  return `${out}…`;
+}
 
 type Act = CardPresence['activities'][number];
 const verbOf = (a: Act, lang: Lang) => {
@@ -379,7 +403,7 @@ function renderSpotify(p: CardPresence, o: CardOptions, images: { avatar: string
     o.hide.has('elapsed')
       ? ''
       : `
-  ${runningClock(x, 99, done, total, pal.faint)}
+  ${o.still ? `<text x="${x}" y="99" font-family="${FONT}" font-size="10" fill="${pal.faint}">${clock(done)}</text>` : runningClock(x, 99, done, total, pal.faint)}
   <text x="${x + width}" y="99" text-anchor="end" font-family="${FONT}" font-size="10" fill="${pal.faint}">${clock(total)}</text>`
   }`;
     }
@@ -418,6 +442,19 @@ export function renderNotTracked(o: CardOptions): string {
   <text x="66" y="29" font-family="${FONT}" font-size="14" font-weight="800" fill="${pal.text}">${escapeXml(t.notTracked)}</text>
   <text x="66" y="47" font-family="${FONT}" font-size="10.5" fill="${pal.muted}">${escapeXml(clip(t.join, 44))}</text>`,
       { x: 324, y: 20, size: 9 },
+    );
+  }
+  if (o.size === 'spotify') {
+    return frame(
+      o,
+      'offline',
+      460,
+      112,
+      20,
+      `${avatarBlock(o, null, 'offline', 56, 56, 28)}
+  <text x="104" y="52" font-family="${FONT}" font-size="16" font-weight="800" fill="${pal.text}">${escapeXml(t.notTracked)}</text>
+  <text x="104" y="74" font-family="${FONT}" font-size="12" fill="${pal.muted}">${escapeXml(t.join)}</text>`,
+      { x: 438, y: 24, size: 11 },
     );
   }
   return frame(
