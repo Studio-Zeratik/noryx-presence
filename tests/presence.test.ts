@@ -59,7 +59,7 @@ test('opt-in: tracked while in NoryxBot or Studio, deleted after leaving both', 
 
 test('presence of people who never joined is ignored', () => {
   const t = new PresenceTracker();
-  t.set(OTHER, buildPresence({ ...USER, id: OTHER }, spotify));
+  t.set(OTHER, NORYX, buildPresence({ ...USER, id: OTHER }, spotify));
   assert.equal(t.get(OTHER), null);
 });
 
@@ -68,7 +68,7 @@ test('identical presence does not send an update', () => {
   let updates = 0;
   t.on('update', () => updates++);
   t.join(USER.id, NORYX, buildPresence(USER, spotify, 1));
-  t.set(USER.id, buildPresence(USER, spotify, 2));
+  t.set(USER.id, NORYX, buildPresence(USER, spotify, 2));
   assert.equal(updates, 1);
   assert.ok(samePresence(buildPresence(USER, spotify, 1), buildPresence(USER, spotify, 2)));
 });
@@ -76,6 +76,7 @@ test('identical presence does not send an update', () => {
 test('API: tracked, not tracked, invalid id, open CORS', async () => {
   const t = new PresenceTracker();
   t.join(USER.id, NORYX, buildPresence(USER, spotify));
+  t.ready = true;
   const app = presenceRoutes(t);
   const ok = await app.request(`/users/${USER.id}`, { headers: { Origin: 'https://example.com' } });
   assert.equal(ok.status, 200);
@@ -126,7 +127,7 @@ test('WebSocket: hello, INIT_STATE, live PRESENCE_UPDATE and REMOVE', async () =
   assert.deepEqual(Object.keys(init.d), [USER.id], 'only tracked people are sent');
 
   const update = next();
-  t.set(USER.id, buildPresence(USER, { status: 'idle', activities: [] }));
+  t.set(USER.id, NORYX, buildPresence(USER, { status: 'idle', activities: [] }));
   const u = await update;
   assert.equal(u.t, 'PRESENCE_UPDATE');
   assert.equal(u.d.discord_status, 'idle');
@@ -214,7 +215,7 @@ test('cards are kept 30 seconds by browsers, 5 when a song is counting on them',
   t.join(USER.id, NORYX, buildPresence(USER, { status: 'online', activities: [{ name: 'Minecraft', type: 0 }] }));
   const app = presenceRoutes(t);
   assert.equal((await app.request(`/users/${USER.id}/card.svg`)).headers.get('cache-control'), 'public, max-age=30');
-  t.set(USER.id, buildPresence(USER, { ...spotify, activities: [{ ...spotify.activities[0]!, timestamps: { start: Date.now() - 1000, end: Date.now() + 60_000 } }] }));
+  t.set(USER.id, NORYX, buildPresence(USER, { ...spotify, activities: [{ ...spotify.activities[0]!, timestamps: { start: Date.now() - 1000, end: Date.now() + 60_000 } }] }));
   assert.equal((await app.request(`/users/${USER.id}/card.svg?size=spotify`)).headers.get('cache-control'), 'public, max-age=5');
 });
 
@@ -229,11 +230,11 @@ test('PNG card: a real PNG image, also for people who are not tracked', async ()
   assert.deepEqual([...png.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
   assert.equal(new DataView(png.buffer).getUint32(16), 920, 'drawn at twice the card width');
   const missing = await app.request(`/users/${OTHER}/card.png`);
-  assert.equal(missing.status, 404);
+  assert.equal(missing.status, 200, 'an image that explains, never a broken one');
   assert.deepEqual([...new Uint8Array(await missing.arrayBuffer()).subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
 });
 
-test('overlay: transparent page that refreshes the card, locked down by its own CSP', async () => {
+test('overlay: transparent page that redraws the card, locked down by its own CSP', async () => {
   const app = presenceRoutes(new PresenceTracker());
   const res = await app.request(`/users/${USER.id}/overlay?size=spotify&lang=fr&accent=blue`);
   assert.equal(res.status, 200);
@@ -389,4 +390,113 @@ test('the live socket survives anything a client sends', async () => {
     live.close();
     await new Promise((r) => server.close(r));
   }
+});
+
+const person = (over: object = {}) => buildPresence(USER, { status: 'online', activities: [], ...over });
+const CUSTOM = { name: 'Custom Status', type: 4, state: 'Hello' };
+const GAME = { name: 'Minecraft', type: 0 };
+
+test('two servers that show different things: what one hides is taken from the other, and nothing outlives it', () => {
+  const t = new PresenceTracker();
+  let updates = 0;
+  t.on('update', () => updates++);
+  t.join(USER.id, NORYX, person({ activities: [CUSTOM, GAME] }));
+  // Studio's server: Discord leaves the custom status out, and activity sharing is off there
+  t.join(USER.id, STUDIO, person());
+  assert.equal(t.get(USER.id)!.custom_status?.text, 'Hello');
+  assert.ok(t.get(USER.id)!.activities.some((a) => a.name === 'Minecraft'));
+  assert.equal(updates, 1, 'nothing changed for whoever looks at the card');
+  // A new game replaces the old one, whichever server says it first
+  t.set(USER.id, STUDIO, person({ activities: [{ name: 'Rust', type: 0 }] }));
+  assert.deepEqual(t.get(USER.id)!.activities.map((a) => a.name), ['Custom Status', 'Rust']);
+  // Music from the other server comes with everything that describes it
+  t.set(USER.id, STUDIO, person());
+  t.set(USER.id, NORYX, person({ activities: spotify.activities }));
+  t.set(USER.id, STUDIO, person());
+  assert.equal(t.get(USER.id)!.spotify?.song, 'Song');
+  assert.equal(t.get(USER.id)!.listening_to_spotify, true);
+  // Going offline hides everything at once
+  t.set(USER.id, STUDIO, person({ status: 'offline' }));
+  assert.equal(t.get(USER.id)!.spotify, null);
+  t.set(USER.id, STUDIO, person());
+  assert.ok(t.get(USER.id)!.custom_status);
+  // Leaving the server that showed it takes it away
+  t.leave(USER.id, NORYX);
+  assert.equal(t.get(USER.id)!.custom_status, null);
+  assert.equal(t.get(USER.id)!.spotify, null);
+});
+
+test('a card with nothing to show says what it can mean, in both languages, and the line can be removed', async () => {
+  const { isQuiet, parseCardOptions } = await import('../src/card.ts');
+  const q = (s: string) => parseCardOptions(new URLSearchParams(s));
+  assert.match(await presenceCard(person(), q('lang=fr')), /Rien en cours, ou masqué par les réglages Discord/);
+  assert.match(await presenceCard(person(), q('lang=en')), /hidden in Discord settings/);
+  assert.match(await presenceCard(person({ status: 'offline' }), q('lang=fr')), /en mode invisible/);
+  assert.match(await presenceCard(person(), q('lang=fr&size=spotify')), /la musique est masquée dans Discord/);
+  assert.doesNotMatch(await presenceCard(person(), q('lang=en&hide=hint')), /hidden in Discord/);
+  assert.doesNotMatch(await presenceCard(person({ activities: [GAME] }), q('lang=en')), /hidden in Discord/);
+  assert.equal(isQuiet(person(), q('')), true);
+  assert.equal(isQuiet(person({ activities: [CUSTOM] }), q('')), false);
+  assert.equal(isQuiet(person({ activities: [CUSTOM] }), q('size=spotify')), true);
+});
+
+test('just restarted: "starting" instead of "not tracked", and never kept by browsers', async () => {
+  const t = new PresenceTracker();
+  const app = presenceRoutes(t);
+  const api = await app.request(`/users/${OTHER}`);
+  assert.equal(api.status, 503);
+  assert.equal(((await api.json()) as { error: { code: string } }).error.code, 'starting');
+  const card = await app.request(`/users/${OTHER}/card.svg?lang=fr`);
+  assert.equal(card.headers.get('x-presence'), 'starting');
+  assert.equal(card.headers.get('cache-control'), 'no-store');
+  assert.match(await card.text(), /Le service redémarre/);
+  t.ready = true;
+  const after = await app.request(`/users/${OTHER}/card.svg?lang=fr`);
+  assert.equal(after.headers.get('x-presence'), 'not_tracked');
+  assert.match(await after.text(), /Présence non suivie/);
+});
+
+test('themes and any accent colour: always valid, readable, and written back in the address', async () => {
+  const { accentColor, cardQuery, parseCardOptions, THEMES } = await import('../src/card-render.ts');
+  const q = (s: string) => parseCardOptions(new URLSearchParams(s));
+  const app = presenceRoutes(new PresenceTracker());
+  for (const theme of THEMES) {
+    assert.equal(q(`theme=${theme}`).theme, theme);
+    for (const size of ['card', 'compact', 'spotify']) {
+      const res = await app.request(`/example/card.svg?theme=${theme}&size=${size}&accent=ff8800`);
+      assert.equal(res.status, 200);
+      assert.doesNotMatch(await res.text(), /undefined|NaN/);
+    }
+  }
+  assert.equal(q('accent=ff8800').accent, '#FF8800');
+  assert.equal(q('accent=%23ff8800').accent, '#FF8800');
+  assert.equal(q('accent=ff88"0').accent, 'lime');
+  assert.equal(cardQuery(q('accent=ff8800&theme=glass')), 'lang=en&theme=glass&accent=FF8800');
+  assert.equal(accentColor('#FF8800', 'dark'), '#FF8800', 'a readable colour is kept as is');
+  for (const c of ['#000000', '#FFFFFF', '#0000FF', '#FFFF00'] as const) for (const theme of THEMES) assert.match(accentColor(c, theme), /^#[0-9A-F]{6}$/);
+  assert.notEqual(accentColor('#000000', 'dark'), '#000000');
+  assert.notEqual(accentColor('#FFFFFF', 'light'), '#FFFFFF');
+});
+
+test('overlay: autohide only when asked', async () => {
+  const app = presenceRoutes(new PresenceTracker());
+  assert.match(await (await app.request(`/users/${USER.id}/overlay`)).text(), /var autohide = false/);
+  assert.match(await (await app.request(`/users/${USER.id}/overlay?autohide=1`)).text(), /var autohide = true/);
+});
+
+test('home page: for people only, in their language, locked down by its own CSP', async () => {
+  const { createApp } = await import('../src/app.ts');
+  const { homeLang } = await import('../src/home.ts');
+  const app = createApp(new PresenceTracker());
+  assert.equal((await app.request('/')).headers.get('location'), '/v1', 'programs still get the service information');
+  const res = await app.request('/', { headers: { accept: 'text/html,*/*', 'accept-language': 'fr-CA,fr;q=0.9,en;q=0.8' } });
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /<html lang="fr-CA">/);
+  const nonce = (res.headers.get('content-security-policy') ?? '').match(/script-src 'nonce-([^']+)'/)?.[1];
+  assert.ok(nonce && html.includes(`<script nonce="${nonce}">`));
+  assert.doesNotMatch(html, /@@nonce@@|undefined/);
+  assert.equal(homeLang('en', 'fr'), 'en');
+  assert.equal(homeLang(undefined, 'de,en;q=0.5,fr;q=0.7'), 'fr');
+  assert.equal(homeLang(undefined, undefined), 'en');
 });

@@ -9,9 +9,10 @@
 
 export type Lang = 'fr' | 'en';
 export type Status = 'online' | 'idle' | 'dnd' | 'offline';
-export type Theme = 'dark' | 'light';
+export const THEMES = ['dark', 'light', 'midnight', 'glass', 'clear'] as const;
+export type Theme = (typeof THEMES)[number];
 export type Size = 'card' | 'compact' | 'spotify';
-export type Hidden = 'activity' | 'spotify' | 'elapsed' | 'art' | 'custom';
+export type Hidden = 'activity' | 'spotify' | 'elapsed' | 'art' | 'custom' | 'hint';
 
 /** The parts of a presence the card reads (same shape as the API's data) */
 export interface CardPresence {
@@ -47,18 +48,19 @@ export const ACCENTS = {
   pink: { dark: '#FF6FB5', light: '#C2256F' },
   cyan: { dark: '#3DDCF0', light: '#0B7C92' },
 } as const;
-export type Accent = keyof typeof ACCENTS;
+/** One of the names above, or any colour as "#rrggbb" */
+export type Accent = keyof typeof ACCENTS | `#${string}`;
 
-const HIDDEN: Hidden[] = ['activity', 'spotify', 'elapsed', 'art', 'custom'];
+const HIDDEN: Hidden[] = ['activity', 'spotify', 'elapsed', 'art', 'custom', 'hint'];
 
-/** Card options from a URL query (?lang=en&theme=light&accent=blue&size=compact&hide=spotify,art). Unknown values are ignored. */
+/** Card options from a URL query (?lang=en&theme=light&accent=blue&size=compact&hide=spotify,art; accent also takes a colour: ff8800). Unknown values are ignored. */
 export function parseCardOptions(q: { get(name: string): string | null | undefined }): CardOptions {
   const pick = <T extends string>(value: string | null | undefined, allowed: readonly T[], fallback: T): T =>
     allowed.includes(value as T) ? (value as T) : fallback;
   return {
     lang: pick(q.get('lang'), ['en', 'fr'], 'en'),
-    theme: pick(q.get('theme'), ['dark', 'light'], 'dark'),
-    accent: pick(q.get('accent'), Object.keys(ACCENTS) as Accent[], 'lime'),
+    theme: pick(q.get('theme'), THEMES, 'dark'),
+    accent: /^#?[0-9a-f]{6}$/i.test(q.get('accent') ?? '') ? `#${q.get('accent')!.replace('#', '').toUpperCase()}` : pick(q.get('accent'), Object.keys(ACCENTS) as Accent[], 'lime'),
     size: pick(q.get('size'), ['card', 'compact', 'spotify'], 'card'),
     hide: new Set((q.get('hide') ?? '').split(',').map((s) => s.trim()).filter((s): s is Hidden => HIDDEN.includes(s as Hidden))),
   };
@@ -68,7 +70,7 @@ export function parseCardOptions(q: { get(name: string): string | null | undefin
 export function cardQuery(o: CardOptions): string {
   const parts = [`lang=${o.lang}`];
   if (o.theme !== 'dark') parts.push(`theme=${o.theme}`);
-  if (o.accent !== 'lime') parts.push(`accent=${o.accent}`);
+  if (o.accent !== 'lime') parts.push(`accent=${o.accent.replace('#', '')}`);
   if (o.size !== 'card') parts.push(`size=${o.size}`);
   if (o.hide.size) parts.push(`hide=${HIDDEN.filter((h) => o.hide.has(h)).join(',')}`);
   return parts.join('&');
@@ -78,31 +80,77 @@ const T = {
   fr: {
     online: 'En ligne', idle: 'Absent', dnd: 'Ne pas déranger', offline: 'Hors ligne',
     listening: 'Écoute', playing: 'Joue à', watching: 'Regarde', streaming: 'En live', competing: 'Participe à',
-    spotify: 'Écoute sur Spotify', status: 'Statut', nothing: 'Rien en cours',
+    spotify: 'Écoute sur Spotify', status: 'Statut', nothing: 'Rien de visible en ce moment',
+    maybeHidden: 'Rien en cours, ou masqué par les réglages Discord', maybeInvisible: 'Hors ligne, ou en mode invisible sur Discord',
+    noMusic: 'Rien ne joue, ou la musique est masquée dans Discord',
     notTracked: 'Présence non suivie', join: 'Rejoins le serveur Discord de NoryxBot pour l’activer',
+    starting: 'La carte se prépare', soon: 'Le service redémarre : elle revient dans un instant',
     onSpotify: 'En écoute sur Spotify', notListening: 'Aucune musique en ce moment',
     since: (d: string) => `depuis ${d}`,
   },
   en: {
     online: 'Online', idle: 'Idle', dnd: 'Do not disturb', offline: 'Offline',
     listening: 'Listening to', playing: 'Playing', watching: 'Watching', streaming: 'Streaming', competing: 'Competing in',
-    spotify: 'Listening on Spotify', status: 'Status', nothing: 'Nothing going on',
+    spotify: 'Listening on Spotify', status: 'Status', nothing: 'Nothing to show right now',
+    maybeHidden: 'Nothing going on, or hidden in Discord settings', maybeInvisible: 'Offline, or invisible on Discord',
+    noMusic: 'Nothing playing, or music hidden in Discord',
     notTracked: 'Presence not tracked', join: 'Join the NoryxBot Discord server to turn it on',
+    starting: 'Getting the card ready', soon: 'The service is restarting: back in a moment',
     onSpotify: 'Now playing on Spotify', notListening: 'Not listening to anything',
     since: (d: string) => `for ${d}`,
   },
 };
 
-const PALETTE = {
-  dark: {
-    bg: '#0A0A0A', ink: '#FFFFFF', dots: 0.05, text: '#F5F5F2', muted: '#9A9A95', faint: '#6B6B66', empty: '#1C1C1A', brand: '#C6F432',
-    status: { online: '#C6F432', idle: '#FFC94A', dnd: '#FF6B4A', offline: '#6B6B66' } as Record<Status, string>,
-  },
-  light: {
-    bg: '#FAFAF7', ink: '#000000', dots: 0.06, text: '#111110', muted: '#5E5E58', faint: '#8A8A84', empty: '#E7E7E2', brand: '#5A8A00',
-    status: { online: '#5A8A00', idle: '#B7791F', dnd: '#D9480F', offline: '#8A8A84' } as Record<Status, string>,
-  },
+interface Palette {
+  /** Which version of the accents is readable on it */
+  tone: 'dark' | 'light';
+  bg: string;
+  /** 1 = solid; less lets what is behind show through (streams) */
+  opacity: number;
+  ink: string;
+  dots: number;
+  text: string;
+  muted: string;
+  faint: string;
+  empty: string;
+  brand: string;
+  status: Record<Status, string>;
+}
+
+const DARK: Palette = {
+  tone: 'dark', bg: '#0A0A0A', opacity: 1, ink: '#FFFFFF', dots: 0.05, text: '#F5F5F2', muted: '#9A9A95', faint: '#6B6B66', empty: '#1C1C1A', brand: '#C6F432',
+  status: { online: '#C6F432', idle: '#FFC94A', dnd: '#FF6B4A', offline: '#6B6B66' },
 };
+const PALETTE: Record<Theme, Palette> = {
+  dark: DARK,
+  light: {
+    tone: 'light', bg: '#FAFAF7', opacity: 1, ink: '#000000', dots: 0.06, text: '#111110', muted: '#5E5E58', faint: '#8A8A84', empty: '#E7E7E2', brand: '#5A8A00',
+    status: { online: '#5A8A00', idle: '#B7791F', dnd: '#D9480F', offline: '#8A8A84' },
+  },
+  midnight: { ...DARK, bg: '#0B1026', text: '#EEF1FF', muted: '#A3ACD0', faint: '#7A84AD', empty: '#1A2145', status: { ...DARK.status, offline: '#7A84AD' } },
+  // For streams: dark glass over the picture, or no background at all (a shadow keeps the text readable)
+  glass: { ...DARK, opacity: 0.6, dots: 0, muted: '#D0D0CA', faint: '#B4B4AE', status: { ...DARK.status, offline: '#B4B4AE' } },
+  clear: { ...DARK, opacity: 0, dots: 0, text: '#FFFFFF', muted: '#EAEAE6', faint: '#D6D6D0', status: { ...DARK.status, offline: '#D6D6D0' } },
+};
+
+/** Lightness as the eye sees it, 0 (black) to 1 (white) */
+function luminance(rgb: number[]): number {
+  const [r, g, b] = rgb.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+/** The accent for a theme. A chosen colour too dark (or too pale) to be read there is moved just enough. */
+export function accentColor(accent: Accent, theme: Theme): string {
+  const { tone, opacity } = PALETTE[theme];
+  if (!accent.startsWith('#')) return ACCENTS[accent as keyof typeof ACCENTS][tone];
+  let rgb = [1, 3, 5].map((i) => parseInt(accent.slice(i, i + 2), 16));
+  const towards = tone === 'dark' ? 255 : 0;
+  // 4.5:1 against the background, the usual rule for small text; more when a picture shows through
+  const enough = opacity < 1 ? 0.4 : 0.2;
+  const readable = () => (tone === 'dark' ? luminance(rgb) >= enough : luminance(rgb) <= 0.17);
+  while (!readable()) rgb = rgb.map((v) => Math.round(v + (towards - v) * 0.12 + Math.sign(towards - v) * 0.5));
+  return `#${rgb.map((v) => Math.min(255, Math.max(0, v)).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+}
 
 const FONT = "Poppins, 'Segoe UI', Inter, system-ui, sans-serif";
 
@@ -115,15 +163,15 @@ export function escapeXml(s: string): string {
 const WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
 const widthOf = (ch: string) => (WIDE.test(ch) ? 2 : /[MW@%]/.test(ch) ? 1.5 : /[A-Z]/.test(ch) ? 1.15 : 1);
 
+const widthOfText = (s: string) => [...s].reduce((total, ch) => total + widthOf(ch), 0);
+
 /**
  * Cuts a text to about `max` letters wide, counted by what a reader sees: a whole character is never split,
  * and wide characters and capitals take the room they really use.
  */
 export function clip(s: string, max: number): string {
   const chars = [...s];
-  let total = 0;
-  for (const ch of chars) total += widthOf(ch);
-  if (total <= max) return s;
+  if (widthOfText(s) <= max) return s;
   let used = 0;
   let out = '';
   for (const ch of chars) {
@@ -153,9 +201,16 @@ export function elapsed(start: number, now: number, lang: Lang): string {
 function current(p: CardPresence, o: CardOptions) {
   if (o.hide.has('activity')) return { spotify: null, game: null, custom: null };
   const spotify = o.hide.has('spotify') ? null : p.spotify;
-  const game = spotify ? null : (p.activities.find((x) => x.type !== 4 && !(o.hide.has('spotify') && x.name === 'Spotify' && x.type === 2)) ?? null);
+  const game = spotify ? null : (p.activities.find((x) => x.type !== 4 && x.type !== 6 && !(o.hide.has('spotify') && x.name === 'Spotify' && x.type === 2)) ?? null);
   const custom = spotify || game || o.hide.has('custom') || !p.custom_status?.text ? null : p.custom_status;
   return { spotify, game, custom };
+}
+
+/** True when the card has nothing to say beyond the status (an OBS overlay can then step aside: autohide=1) */
+export function isQuiet(p: CardPresence, o: CardOptions): boolean {
+  if (o.size === 'spotify') return !p.spotify || o.hide.has('activity') || o.hide.has('spotify');
+  const { spotify, game, custom } = current(p, o);
+  return !spotify && !game && !custom;
 }
 
 /** Images the card needs (the caller fetches them and passes them back as data URIs) */
@@ -172,9 +227,9 @@ export function cardImageUrls(p: CardPresence, o: CardOptions): { avatar: string
 
 function frame(o: CardOptions, status: Status, w: number, h: number, r: number, body: string, wordmark: { x: number; y: number; size: number }): string {
   const pal = PALETTE[o.theme];
-  const accent = ACCENTS[o.accent][o.theme];
+  const accent = accentColor(o.accent, o.theme);
   const glow = pal.status[status];
-  const edgeEnd = o.accent === 'lime' ? ACCENTS.coral[o.theme] : accent;
+  const edgeEnd = o.accent === 'lime' ? ACCENTS.coral[pal.tone] : accent;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img">
   <defs>
     <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
@@ -183,17 +238,23 @@ function frame(o: CardOptions, status: Status, w: number, h: number, r: number, 
       <stop offset="1" stop-color="${edgeEnd}" stop-opacity=".45"/>
     </linearGradient>
     <radialGradient id="glow" cx="${h / 2}" cy="${h / 2}" r="${h * 1.2}" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="${glow}" stop-opacity="${o.theme === 'dark' ? 0.16 : 0.12}"/>
+      <stop offset="0" stop-color="${glow}" stop-opacity="${pal.tone === 'dark' ? 0.16 : 0.12}"/>
       <stop offset="1" stop-color="${glow}" stop-opacity="0"/>
     </radialGradient>
     <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="${pal.ink}" fill-opacity="${pal.dots}"/></pattern>
   </defs>
-  <rect width="${w}" height="${h}" rx="${r}" fill="${pal.bg}"/>
-  <rect width="${w}" height="${h}" rx="${r}" fill="url(#dots)"/>
+${
+    pal.opacity
+      ? `  <rect width="${w}" height="${h}" rx="${r}" fill="${pal.bg}"${pal.opacity < 1 ? ` fill-opacity="${pal.opacity}"` : ''}/>
+  ${pal.dots ? `<rect width="${w}" height="${h}" rx="${r}" fill="url(#dots)"/>` : ''}
   <rect width="${w}" height="${h}" rx="${r}" fill="url(#glow)"/>
-  <rect x=".75" y=".75" width="${w - 1.5}" height="${h - 1.5}" rx="${r - 0.75}" fill="none" stroke="url(#edge)" stroke-width="1.5"/>
+  <rect x=".75" y=".75" width="${w - 1.5}" height="${h - 1.5}" rx="${r - 0.75}" fill="none" stroke="url(#edge)" stroke-width="1.5"/>`
+      : `  <filter id="shade" x="-5%" y="-10%" width="110%" height="125%"><feDropShadow dx="0" dy="1" stdDeviation="1.8" flood-color="#000000" flood-opacity=".85"/></filter>`
+  }
+  <g${pal.opacity ? '' : ' filter="url(#shade)"'}>
   ${body}
   <text x="${wordmark.x}" y="${wordmark.y}" text-anchor="end" font-family="${FONT}" font-size="${wordmark.size}" font-weight="800" letter-spacing=".2"><tspan fill="${pal.text}">noryx</tspan><tspan fill="${pal.brand}">bot</tspan></text>
+  </g>
 </svg>`;
 }
 
@@ -226,7 +287,7 @@ export function renderCard(p: CardPresence, o: CardOptions, images: { avatar: st
   if (o.size === 'spotify') return renderSpotify(p, o, images, now);
   const t = T[o.lang];
   const pal = PALETTE[o.theme];
-  const accent = ACCENTS[o.accent][o.theme];
+  const accent = accentColor(o.accent, o.theme);
   const status = p.discord_status;
   const { spotify, game, custom } = current(p, o);
   const art = images.art;
@@ -237,6 +298,7 @@ export function renderCard(p: CardPresence, o: CardOptions, images: { avatar: st
   let main = '';
   let sub = '';
   let progress = '';
+  let hint = '';
   if (spotify) {
     label = t.spotify;
     main = spotify.song;
@@ -263,6 +325,8 @@ export function renderCard(p: CardPresence, o: CardOptions, images: { avatar: st
     main = `${emoji}${custom.text}`;
   } else if (!o.hide.has('activity')) {
     main = t.nothing;
+    // Discord doesn't tell a bot that something is hidden: the card says what it can mean, instead of looking empty
+    if (!o.hide.has('hint')) hint = status === 'offline' ? t.maybeInvisible : t.maybeHidden;
   }
 
   // Without any activity line, the name and status are centred vertically.
@@ -272,10 +336,12 @@ export function renderCard(p: CardPresence, o: CardOptions, images: { avatar: st
   const activity = label
     ? `<text x="${x}" y="${progress ? 86 : 90}" font-family="${FONT}" font-size="9.5" font-weight="700" letter-spacing="1" fill="${accent}">${escapeXml(clip(label.toUpperCase(), textMax + 4))}</text>
   <text x="${x}" y="${progress ? 104 : 108}" font-family="${FONT}" font-size="13" fill="${pal.muted}"><tspan font-weight="700" fill="${pal.text}">${escapeXml(clip(main, textMax))}</tspan>${
-        sub && main.length < textMax - 4 ? `<tspan>&#160;· ${escapeXml(clip(sub, textMax - main.length - 3))}</tspan>` : ''
+        sub && widthOfText(main) < textMax - 4 ? `<tspan>&#160;· ${escapeXml(clip(sub, textMax - widthOfText(main) - 3))}</tspan>` : ''
       }</text>`
     : main
-      ? `<text x="${x}" y="100" font-family="${FONT}" font-size="13" fill="${pal.faint}">${escapeXml(main)}</text>`
+      ? `<text x="${x}" y="${hint ? 91 : 100}" font-family="${FONT}" font-size="13" fill="${hint ? pal.text : pal.muted}">${escapeXml(main)}</text>${
+          hint ? `<text x="${x}" y="108" font-family="${FONT}" font-size="10.5" fill="${pal.muted}">${escapeXml(hint)}</text>` : ''
+        }`
       : '';
 
   return frame(
@@ -363,7 +429,7 @@ function runningClock(x: number, y: number, done: number, total: number, fill: s
 
 /** A small Spotify-style mark: a green disc with three arcs */
 function spotifyMark(x: number, y: number, theme: Theme): string {
-  const green = theme === 'dark' ? '#1ED760' : '#1DB954';
+  const green = PALETTE[theme].tone === 'dark' ? '#1ED760' : '#1DB954';
   return `<circle cx="${x}" cy="${y}" r="7" fill="${green}"/>
   <path d="M${x - 3.6} ${y - 2.2}c2.6-.8 5.4-.6 7.6.7M${x - 3.2} ${y + 0.2}c2.2-.6 4.4-.4 6.2.6M${x - 2.8} ${y + 2.4}c1.7-.4 3.4-.3 4.8.5" fill="none" stroke="#0A0A0A" stroke-width="1.3" stroke-linecap="round"/>`;
 }
@@ -371,7 +437,7 @@ function spotifyMark(x: number, y: number, theme: Theme): string {
 function renderSpotify(p: CardPresence, o: CardOptions, images: { avatar: string | null; art: string | null }, now: number): string {
   const t = T[o.lang];
   const pal = PALETTE[o.theme];
-  const accent = ACCENTS[o.accent][o.theme];
+  const accent = accentColor(o.accent, o.theme);
   const status = p.discord_status;
   const song = o.hide.has('activity') || o.hide.has('spotify') ? null : p.spotify;
   const showArt = !o.hide.has('art');
@@ -418,18 +484,21 @@ function renderSpotify(p: CardPresence, o: CardOptions, images: { avatar: string
   <text x="${x}" y="72" font-family="${FONT}" font-size="12" fill="${pal.muted}">${escapeXml(clip(by, max + 8))}</text>
   ${bar}`;
   } else {
+    const hint = o.hide.has('hint') ? '' : status === 'offline' ? t.maybeInvisible : t.noMusic;
     body = `${art}
   ${spotifyMark(x + 7, 31, o.theme)}
   <text x="${x + 20}" y="35" font-family="${FONT}" font-size="9.5" font-weight="700" letter-spacing="1" fill="${pal.faint}">SPOTIFY</text>
-  <text x="${x}" y="60" font-family="${FONT}" font-size="15" font-weight="800" fill="${pal.text}">${escapeXml(t.notListening)}</text>
-  <text x="${x}" y="80" font-family="${FONT}" font-size="12" fill="${pal.muted}">${escapeXml(clip(p.discord_user.display_name, max))}<tspan fill="${pal.status[status]}">&#160;· ${escapeXml(t[status])}</tspan></text>`;
+  <text x="${x}" y="${hint ? 56 : 60}" font-family="${FONT}" font-size="15" font-weight="800" fill="${pal.text}">${escapeXml(t.notListening)}</text>
+  <text x="${x}" y="${hint ? 74 : 80}" font-family="${FONT}" font-size="12" fill="${pal.muted}">${escapeXml(clip(p.discord_user.display_name, max))}<tspan fill="${pal.status[status]}">&#160;· ${escapeXml(t[status])}</tspan></text>
+  ${hint ? `<text x="${x}" y="93" font-family="${FONT}" font-size="10.5" fill="${pal.muted}">${escapeXml(hint)}</text>` : ''}`;
   }
   return frame(o, status, 460, 112, 20, body, { x: 438, y: 24, size: 11 });
 }
 
-/** Card shown for someone NoryxBot Presence doesn't track */
-export function renderNotTracked(o: CardOptions): string {
-  const t = T[o.lang];
+/** Card shown for someone NoryxBot Presence doesn't track, or (`starting`) while the service is still reading who it tracks */
+export function renderNotTracked(o: CardOptions, starting = false): string {
+  const words = T[o.lang];
+  const t = starting ? { notTracked: words.starting, join: words.soon } : words;
   const pal = PALETTE[o.theme];
   if (o.size === 'compact') {
     return frame(

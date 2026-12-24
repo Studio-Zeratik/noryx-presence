@@ -29,6 +29,8 @@ you are doing, and updates by itself.
 | <img src=".github/media/card.svg" alt="Card: online, playing Valorant for 1 hour 12" width="420"> | <img src=".github/media/card-light.svg" alt="Light card: listening to Midnight City by M83 on Spotify" width="420"> |
 | **Spotify card** (`size=spotify`) | **Compact badge** (`size=compact`) |
 | <img src=".github/media/spotify.svg" alt="Spotify card: Midnight City by M83, with the progress bar" width="420"> | <img src=".github/media/compact.svg" alt="Compact badge: playing Valorant" width="320"> |
+| **Glass** (`theme=glass`, for streams) | **Midnight**, with your own colour (`theme=midnight&accent=ff8800`) |
+| <img src=".github/media/glass.svg" alt="See-through card: listening to a song on Spotify" width="420"> | <img src=".github/media/midnight.svg" alt="Midnight card with an orange accent: playing Minecraft" width="420"> |
 
 The same cards also come as PNG (`card.png`), as a live overlay for OBS, and inside the animated social banner.
 
@@ -53,7 +55,8 @@ The same cards also come as PNG (`card.png`), as a live overlay for OBS, and ins
 1. **Join** the [NoryxBot](https://discord.gg/7mTwmWcfcc) or [Studio Zératik](https://discord.com/invite/asgZwmh9dT) Discord server.
    That turns it on. Leave both and tracking stops: your data is gone right away.
 2. **Copy your Discord ID** (Discord settings → Advanced → Developer Mode, then right-click your name → Copy User ID).
-3. **Use it**: the card, the API or the live socket below.
+3. **Use it**: open **[presence.noryxbot.com](https://presence.noryxbot.com)** to see your card live, choose its look and copy the line.
+   Or read on for the card, the API and the live socket.
 
 ## The card
 
@@ -70,12 +73,32 @@ Markdown (GitHub profile README):
 | Option | Values | Default |
 | --- | --- | --- |
 | `lang` | `en`, `fr` | `en` |
-| `theme` | `dark`, `light` | `dark` |
-| `accent` | `lime`, `coral`, `blue`, `violet`, `pink`, `cyan` | `lime` |
+| `theme` | `dark`, `light`, `midnight`, `glass` (see-through), `clear` (no background) | `dark` |
+| `accent` | `lime`, `coral`, `blue`, `violet`, `pink`, `cyan`, or any colour as six characters (`ff8800`), adjusted when it would be unreadable | `lime` |
 | `size` | `card`, `compact`, `spotify` (only the music, 460 × 112) | `card` |
-| `hide` | any of `activity`, `spotify`, `elapsed`, `art`, `custom`, comma-separated | — |
+| `hide` | any of `activity`, `spotify`, `elapsed`, `art`, `custom`, `hint` (the line that explains an empty card), comma-separated | — |
 
-The [card generator](https://noryxbot.com/presence/) on the site builds the line for you.
+To see every look without an ID: `/v1/example/card.svg`, with the same options plus `show` (`game`, `spotify`, `custom`, `quiet`).
+
+**Light and dark on GitHub.** The card can follow the reader's theme:
+
+```html
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="https://presence.noryxbot.com/v1/users/YOUR_DISCORD_ID/card.svg?theme=light">
+  <img src="https://presence.noryxbot.com/v1/users/YOUR_DISCORD_ID/card.svg" alt="My Discord status">
+</picture>
+```
+
+### Something is missing from my card
+
+[presence.noryxbot.com](https://presence.noryxbot.com) shows what Discord sends for your ID, line by line. The usual reasons:
+
+- **Custom status**: since September 2026, Discord [leaves it out](https://docs.discord.com/developers/change-log) of what bots receive
+  when your [profile privacy](https://support.discord.com/hc/articles/38859942749463) is "Friends Only" (or "Friends & Small Servers Only", in a server of more than 200 members).
+  Discord doesn't tell bots that it did: the card can't know a hidden status from no status.
+- **Games and Spotify**: not affected by that change, but they follow your [activity sharing](https://support.discord.com/hc/articles/7931156448919) settings, which are also set server by server.
+  Sharing in one of the two servers is enough.
+- **Everything**: offline and invisible look the same, and Discord then shares nothing else.
 
 **PNG.** Some places refuse SVG images (forums, some site builders and chat apps). Use `card.png` instead of
 `card.svg`, with the same options: the same card, drawn at twice its size so it stays sharp.
@@ -87,7 +110,7 @@ The [card generator](https://noryxbot.com/presence/) on the site builds the line
 ## Overlay for OBS
 
 A page with a transparent background that shows the card and redraws it the moment something changes
-(a new song, a game that starts), without flickering. With Spotify, the time and the bar keep moving by
+(a new song, a game that starts), with a short fade. With Spotify, the time and the bar keep moving by
 themselves, second by second. In OBS (or Streamlabs), add a **Browser source** with this address, then set its width
 (460 for the card, 340 for `compact`): the card fills it.
 
@@ -95,7 +118,9 @@ themselves, second by second. In OBS (or Streamlabs), add a **Browser source** w
 https://presence.noryxbot.com/v1/users/YOUR_DISCORD_ID/overlay?size=spotify
 ```
 
-It takes the same options as the card (`lang`, `theme`, `accent`, `size`, `hide`).
+It takes the same options as the card (`lang`, `theme`, `accent`, `size`, `hide`), plus `autohide=1`: the card steps aside while there
+is nothing to show (no music with `size=spotify`), and comes back by itself. `theme=glass` and `theme=clear` let the game show through.
+If the service restarts, the last card stays on screen.
 
 For your music to show: link Spotify to Discord (Settings → Connections → Spotify, with "Display Spotify as your
 status" on), keep your activity visible, and keep Discord open while you stream. No app to create and no key.
@@ -147,7 +172,10 @@ GET https://presence.noryxbot.com/v1/users/YOUR_DISCORD_ID
 ```
 
 The response format is compatible with Lanyard's, so an existing integration keeps working when you
-change the address. Someone who hasn't joined one of the servers gets a `404` with `user_not_monitored`.
+change the address. Someone who hasn't joined one of the servers gets a `404` with `user_not_monitored`. For a few seconds after a restart, someone not loaded yet gets a `503` with `starting`.
+
+Cards always answer `200`, even to say that someone is not tracked, so the explanation shows everywhere. The `X-Presence` header
+tells which it is: `active`, `quiet` (only the status), `not_tracked` or `starting`.
 
 | Endpoint | Returns |
 | --- | --- |
@@ -155,10 +183,11 @@ change the address. Someone who hasn't joined one of the servers gets a `404` wi
 | `GET /v1/users/:id/card.svg` | The embeddable card |
 | `GET /v1/users/:id/card.png` | The same card as a PNG image |
 | `GET /v1/users/:id/overlay` | Live overlay for OBS (transparent page) |
+| `GET /v1/example/card.svg` | The card of a made-up person, to see the options |
 | `GET /v1/widgets/socials` | Social banner for streams |
 | `GET /v1` | Service information |
 | `GET /v1/fonts/:file` | The font the overlays use (Poppins, OFL) |
-| `GET /health` | `{ "ok": true, "tracked": 73 }`, for monitoring |
+| `GET /health` | `{ "ok": true, "ready": true, "tracked": 73 }`, for monitoring (`ready`: the members have been read) |
 | `WS /socket` | Live updates |
 
 ## Real time (WebSocket)
@@ -225,6 +254,7 @@ docker run -d --name presence --env-file .env -e HOST=0.0.0.0 -p 127.0.0.1:3007:
 npm install
 cp .env.example .env    # then fill in PRESENCE_BOT_TOKEN and PRESENCE_GUILD_IDS
 npm run dev             # http://localhost:3007/v1
+npm run demo            # the same with made-up people, without Discord nor a token
 npm test
 npm run build && npm start
 ```

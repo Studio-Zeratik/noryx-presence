@@ -3,9 +3,12 @@
  *
  * Opt-in rule: a person is tracked while they are a member of at least one of the allowed
  * servers (NoryxBot's or Studio Zératik's). Leaving all of them deletes their data at once.
+ *
+ * Discord sends one presence per server, and they can differ: activity sharing is set server by server, and a custom
+ * status may be left out of one server only (profile privacy). So each server's version is kept, and put together.
  */
 import { EventEmitter } from 'node:events';
-import { samePresence, type PresenceData } from './snapshot.js';
+import { mergePresences, samePresence, type PresenceData } from './snapshot.js';
 
 interface TrackerEvents {
   /** New or changed presence */
@@ -15,16 +18,20 @@ interface TrackerEvents {
 }
 
 export class PresenceTracker extends EventEmitter<TrackerEvents> {
+  /** What is shown for each person */
   private readonly data = new Map<string, PresenceData>();
-  /** userId → allowed servers they are in */
-  private readonly memberships = new Map<string, Set<string>>();
+  /** userId → allowed servers they are in → their presence as that server shows it (the latest received is last) */
+  private readonly memberships = new Map<string, Map<string, PresenceData>>();
+
+  /** False until the members were read once: until then, someone unknown may simply not be loaded yet */
+  ready = false;
 
   isTracked(userId: string): boolean {
-    return (this.memberships.get(userId)?.size ?? 0) > 0;
+    return this.memberships.has(userId);
   }
 
   get(userId: string): PresenceData | null {
-    return this.isTracked(userId) ? (this.data.get(userId) ?? null) : null;
+    return this.data.get(userId) ?? null;
   }
 
   get size(): number {
@@ -33,30 +40,31 @@ export class PresenceTracker extends EventEmitter<TrackerEvents> {
 
   /** The person is (still) a member of `guildId`; `snapshot` is their presence there. */
   join(userId: string, guildId: string, snapshot: PresenceData): void {
-    let set = this.memberships.get(userId);
-    if (!set) this.memberships.set(userId, (set = new Set()));
-    set.add(guildId);
-    this.set(userId, snapshot);
+    if (!this.memberships.has(userId)) this.memberships.set(userId, new Map());
+    this.set(userId, guildId, snapshot);
   }
 
-  /** Presence changed (only for tracked people). */
-  set(userId: string, snapshot: PresenceData): void {
-    if (!this.isTracked(userId)) return;
-    const before = this.data.get(userId);
-    if (before && samePresence(before, snapshot)) return;
-    this.data.set(userId, snapshot);
-    this.emit('update', userId, snapshot);
+  /** Presence changed in `guildId` (only for tracked people). */
+  set(userId: string, guildId: string, snapshot: PresenceData): void {
+    const guilds = this.memberships.get(userId);
+    if (!guilds) return;
+    // Deleted first, so the latest received is always the last one
+    guilds.delete(guildId);
+    guilds.set(guildId, snapshot);
+    this.refresh(userId, guilds);
   }
 
   /** The person left `guildId` (or was removed). Deleted when they are in no allowed server. */
   leave(userId: string, guildId: string): void {
-    const set = this.memberships.get(userId);
-    if (!set) return;
-    set.delete(guildId);
-    if (set.size === 0) {
+    const guilds = this.memberships.get(userId);
+    if (!guilds?.delete(guildId)) return;
+    if (guilds.size === 0) {
       this.memberships.delete(userId);
       this.data.delete(userId);
       this.emit('remove', userId);
+    } else {
+      // What only that server showed goes with it
+      this.refresh(userId, guilds);
     }
   }
 
@@ -68,5 +76,13 @@ export class PresenceTracker extends EventEmitter<TrackerEvents> {
   /** NoryxBot Presence lost access to a whole server: everyone only there is removed. */
   dropGuild(guildId: string): void {
     for (const userId of [...this.memberships.keys()]) this.leave(userId, guildId);
+  }
+
+  private refresh(userId: string, guilds: Map<string, PresenceData>): void {
+    const next = mergePresences([...guilds.values()].reverse());
+    const before = this.data.get(userId);
+    if (before && samePresence(before, next)) return;
+    this.data.set(userId, next);
+    this.emit('update', userId, next);
   }
 }

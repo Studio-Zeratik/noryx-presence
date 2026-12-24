@@ -1,11 +1,14 @@
 /**
  * Live overlay for streaming software (OBS, Streamlabs…): a page with a transparent background that shows the
- * card, without flickering (the next image is loaded before it replaces the current one). Add it as a "Browser
- * source"; the card fills the source's width.
+ * card. Add it as a "Browser source"; the card fills the source's width.
  *
- * The page listens to the live socket: the card is redrawn the moment the presence changes (a new song, a pause, a
- * game that starts). Between two changes the card moves by itself (the song's time and bar). A slow refresh stays as
- * a safety net, and takes over when the socket cannot connect.
+ * - The page listens to the live socket: the card is redrawn the moment the presence changes (a new song, a pause, a
+ *   game that starts). Between two changes the card moves by itself (the song's time and bar). A slow refresh stays as
+ *   a safety net, and takes over when the socket cannot connect.
+ * - A change fades in; a plain refresh of the same thing is swapped without any effect.
+ * - ?autohide=1: the card steps aside while there is nothing to show, and comes back by itself.
+ * - The service being away or restarting never shows on stream: the last good card stays.
+ * - The card is drawn inside the page (not in an <img>), so it uses the service's own font on every computer.
  */
 import { randomBytes } from 'node:crypto';
 import { cardQuery, type CardOptions } from './card-render.js';
@@ -15,7 +18,7 @@ export const OVERLAY_REFRESH_MS = 30_000;
 /** The same, while the socket is not connected */
 export const OVERLAY_FALLBACK_MS = 5_000;
 
-export function overlayPage(o: CardOptions, id: string, heartbeatMs = 30_000): { html: string; nonce: string } {
+export function overlayPage(o: CardOptions, id: string, autohide = false, heartbeatMs = 30_000): { html: string; nonce: string } {
   const nonce = randomBytes(16).toString('base64');
   const src = `card.svg?${cardQuery(o)}`;
   const html = `<!doctype html>
@@ -26,39 +29,84 @@ export function overlayPage(o: CardOptions, id: string, heartbeatMs = 30_000): {
 <meta name="robots" content="noindex">
 <title>NoryxBot Presence</title>
 <style nonce="${nonce}">
+@font-face { font-family: 'Poppins'; font-weight: 700 900; src: url('../../fonts/Poppins-Bold.ttf') format('truetype'); }
+@font-face { font-family: 'Poppins'; font-weight: 600; src: url('../../fonts/Poppins-SemiBold.ttf') format('truetype'); }
+@font-face { font-family: 'Poppins'; font-weight: 400; src: url('../../fonts/Poppins-Regular.ttf') format('truetype'); }
 html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
-img { display: block; width: 100%; height: auto; }
+#card { display: grid; opacity: 0; transform: translateY(8px); transition: opacity .45s ease, transform .55s cubic-bezier(.22,1,.36,1); }
+#card.on { opacity: 1; transform: none; }
+/* The old and the new card share the same place while one fades into the other */
+#card > svg { grid-area: 1 / 1; display: block; width: 100%; height: auto; }
+#card > svg.in { animation: in .4s ease both; }
+#card > svg.out { animation: out .4s ease both; }
+@keyframes in { from { opacity: 0; } }
+@keyframes out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { #card { transition: none; } #card > svg.in, #card > svg.out { animation-duration: .01s; } }
 </style>
 </head>
 <body>
-<img id="card" src="${src}" alt="">
+<div id="card"></div>
 <script nonce="${nonce}">
 (function () {
-  var card = document.getElementById('card');
+  var box = document.getElementById('card');
   var base = ${JSON.stringify(src)};
   var id = ${JSON.stringify(id)};
+  var autohide = ${autohide ? 'true' : 'false'};
   var live = false;
   var last = 0;
   var pending = null;
-  function draw() {
+  var round = 0;
+  var shown = 0;
+
+  function swap(text, fade) {
+    // Each card gets its own names for its gradients and masks: two cards share the page during the fade
+    var mine = 'c' + (++shown) + '-';
+    var doc = new DOMParser().parseFromString(text.replace(/( id="|url\\(#)/g, '$1' + mine), 'image/svg+xml');
+    if (doc.documentElement.nodeName !== 'svg') return;
+    var next = document.importNode(doc.documentElement, true);
+    var old = [].slice.call(box.children);
+    if (fade && old.length) {
+      next.setAttribute('class', 'in');
+      old.forEach(function (x) { x.setAttribute('class', 'out'); });
+      setTimeout(function () { old.forEach(function (x) { x.remove(); }); }, 420);
+    } else {
+      old.forEach(function (x) { x.remove(); });
+    }
+    box.appendChild(next);
+  }
+
+  function draw(changed) {
+    var mine = ++round;
     last = Date.now();
-    var next = new Image();
-    next.onload = function () { card.src = next.src; };
-    next.src = base + '&t=' + last;
+    fetch(base + '&t=' + last, { cache: 'no-store' }).then(function (r) {
+      var state = r.headers.get('x-presence');
+      // An error or a restart: what is on screen stays there
+      if (!r.ok || !state || state === 'starting') return null;
+      return r.text().then(function (text) {
+        // A newer request already left: this answer is late
+        if (mine !== round) return;
+        var visible = !(autohide && state !== 'active');
+        // On its way out, the card keeps showing what it showed
+        if (visible) swap(text, changed && box.classList.contains('on'));
+        box.classList.toggle('on', visible);
+      });
+    }).catch(function () {});
   }
   // Several changes in a row (Discord often sends two) make one redraw
   function soon() {
     clearTimeout(pending);
-    pending = setTimeout(draw, 150);
+    pending = setTimeout(function () { draw(true); }, 150);
   }
+  draw(false);
   setInterval(function () {
-    if (Date.now() - last >= (live ? ${OVERLAY_REFRESH_MS} : ${OVERLAY_FALLBACK_MS})) draw();
+    if (Date.now() - last >= (live ? ${OVERLAY_REFRESH_MS} : ${OVERLAY_FALLBACK_MS})) draw(false);
   }, 1000);
 
   var wait = 1000;
   function connect() {
     var ws;
     var beat = null;
+    var again = false;
     try {
       ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/socket');
     } catch (e) {
@@ -70,9 +118,12 @@ img { display: block; width: 100%; height: auto; }
       if (msg.op === 1) {
         ws.send(JSON.stringify({ op: 2, d: { subscribe_to_id: id } }));
         beat = setInterval(function () { ws.send(JSON.stringify({ op: 3 })); }, Math.min(${heartbeatMs}, (msg.d && msg.d.heartbeat_interval) || ${heartbeatMs}) * 0.8);
+        again = wait > 1000;
         live = true;
         wait = 1000;
-      } else if (msg.op === 0 && msg.t !== 'INIT_STATE') {
+      } else if (msg.op === 0 && (msg.t !== 'INIT_STATE' || again)) {
+        // After a cut, what changed meanwhile is drawn right away
+        again = false;
         soon();
       }
     };
