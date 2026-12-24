@@ -17,6 +17,8 @@ import { cardQuery, type CardOptions } from './card-render.js';
 export const OVERLAY_REFRESH_MS = 30_000;
 /** The same, while the socket is not connected */
 export const OVERLAY_FALLBACK_MS = 5_000;
+/** An answer that takes longer than this is given up, and asked again */
+export const OVERLAY_TIMEOUT_MS = 20_000;
 
 export function overlayPage(o: CardOptions, id: string, autohide = false, heartbeatMs = 30_000): { html: string; nonce: string } {
   const nonce = randomBytes(16).toString('base64');
@@ -56,6 +58,8 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
   var last = 0;
   var pending = null;
   var round = 0;
+  var drawn = 0;
+  var waiting = 0;
   var shown = 0;
 
   function swap(text, fade) {
@@ -77,20 +81,24 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
 
   function draw(changed) {
     var mine = ++round;
+    var stop = window.AbortController ? new AbortController() : null;
+    var limit = setTimeout(function () { if (stop) stop.abort(); }, ${OVERLAY_TIMEOUT_MS});
     last = Date.now();
-    fetch(base + '&t=' + last, { cache: 'no-store' }).then(function (r) {
+    waiting++;
+    fetch(base + '&t=' + last, { cache: 'no-store', signal: stop ? stop.signal : undefined }).then(function (r) {
       var state = r.headers.get('x-presence');
       // An error or a restart: what is on screen stays there
       if (!r.ok || !state || state === 'starting') return null;
       return r.text().then(function (text) {
-        // A newer request already left: this answer is late
-        if (mine !== round) return;
+        // A newer answer is already on screen. Otherwise this one is shown, however slow the connection is
+        if (mine < drawn) return;
+        drawn = mine;
         var visible = !(autohide && state !== 'active');
         // On its way out, the card keeps showing what it showed
         if (visible) swap(text, changed && box.classList.contains('on'));
         box.classList.toggle('on', visible);
       });
-    }).catch(function () {});
+    }).catch(function () {}).then(function () { clearTimeout(limit); waiting--; });
   }
   // Several changes in a row (Discord often sends two) make one redraw
   function soon() {
@@ -99,6 +107,8 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
   }
   draw(false);
   setInterval(function () {
+    // On a slow connection, the answer on its way is waited for
+    if (waiting) return;
     if (Date.now() - last >= (live ? ${OVERLAY_REFRESH_MS} : ${OVERLAY_FALLBACK_MS})) draw(false);
   }, 1000);
 

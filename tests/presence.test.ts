@@ -500,3 +500,48 @@ test('home page: for people only, in their language, locked down by its own CSP'
   assert.equal(homeLang(undefined, 'de,en;q=0.5,fr;q=0.7'), 'fr');
   assert.equal(homeLang(undefined, undefined), 'en');
 });
+
+test('overlay on a slow connection: a late answer is still shown, and never over a newer one', async () => {
+  const vm = await import('node:vm');
+  const { overlayPage } = await import('../src/overlay.ts');
+  const { parseCardOptions } = await import('../src/card.ts');
+  const script = overlayPage(parseCardOptions(new URLSearchParams('')), USER.id).html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)![1]!;
+  const shown: string[] = [];
+  const asked: ((text: string) => void)[] = [];
+  let now = 1_000_000;
+  let tick = () => {};
+  let socket: { onmessage?: (e: { data: string }) => void } = {};
+  const box = { children: [], appendChild: (x: { text: string }) => shown.push(x.text), classList: { contains: () => false, toggle: () => {} } };
+  const context: Record<string, unknown> = {
+    document: { getElementById: () => box, importNode: (x: unknown) => x },
+    DOMParser: class { parseFromString(text: string) { return { documentElement: { nodeName: 'svg', text } }; } },
+    fetch: () => new Promise((resolve) => asked.push((text) => resolve({ ok: true, headers: { get: () => 'active' }, text: async () => text }))),
+    Date: { now: () => now },
+    setInterval: (f: () => void) => { tick = f; return 0; },
+    // Only the short wait before a redraw runs here, not the 20-second limit
+    setTimeout: (f: () => void, ms: number) => { if (ms === 150) f(); return 0; },
+    clearTimeout: () => {}, clearInterval: () => {},
+    location: { protocol: 'https:', host: 'x' },
+    WebSocket: class { constructor() { socket = this as typeof socket; } },
+    AbortController,
+  };
+  context.window = context;
+  vm.runInNewContext(script, context);
+  const settle = () => new Promise((r) => setImmediate(r));
+  for (let i = 0; i < 12; i++) { now += 1000; tick(); }
+  assert.equal(asked.length, 1, 'the answer on its way is waited for, not asked again');
+  asked[0]!('first');
+  await settle();
+  assert.deepEqual(shown, ['first'], '12 seconds late, and still shown');
+  now += 6000;
+  tick();
+  assert.equal(asked.length, 2, 'then the refresh goes on');
+  // The presence changes while the refresh is on its way: the newer answer arrives first and stays
+  socket.onmessage!({ data: JSON.stringify({ op: 0, t: 'PRESENCE_UPDATE', d: {} }) });
+  assert.equal(asked.length, 3, 'a change never waits');
+  asked[2]!('newest');
+  await settle();
+  asked[1]!('old');
+  await settle();
+  assert.deepEqual(shown, ['first', 'newest']);
+});
