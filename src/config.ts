@@ -43,6 +43,13 @@ export const config = {
     return { token, guildIds };
   },
 
+  /** Turns on "Continue with Discord" on the home page. Public (it is in every invite link of the bot), not a secret */
+  clientId(): string | undefined {
+    const id = value('PRESENCE_CLIENT_ID');
+    if (id && !/^\d{17,20}$/.test(id)) throw new ConfigError('PRESENCE_CLIENT_ID must be the Application ID from the Discord Developer Portal.');
+    return id;
+  },
+
   port(): number {
     const port = Number(value('PORT') ?? 3007);
     if (!Number.isInteger(port) || port <= 0) throw new ConfigError('PORT must be a port number, for example 3007.');

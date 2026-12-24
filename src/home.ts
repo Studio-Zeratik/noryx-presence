@@ -4,6 +4,8 @@
  * What Presence is, the tools for streams and the documentation are on noryxbot.com/presence, so nothing is there twice.
  *
  * The ID typed there goes nowhere but to this service's own API: it is not stored and not put in the page's address.
+ * "Continue with Discord" (when PRESENCE_CLIENT_ID is set) fills it in: the browser asks Discord itself, so the access
+ * it receives never reaches this service, is used once, and is forgotten with the page.
  * Texts coming from Discord are only ever shown inside the card (escaped, in an <img>).
  */
 import { randomBytes } from 'node:crypto';
@@ -30,7 +32,10 @@ const T = {
     lead: 'Ton statut, ton jeu et ta musique Spotify dans une carte qui se met à jour toute seule. Gratuit, sans clé.',
     h1: ['Ton Discord,', 'en direct partout.'],
     go: 'Créer ma carte', about: 'C’est quoi, Presence?', aboutUrl: 'https://noryxbot.com/fr/presence/', promise: 'Prête en une minute, sans inscription',
-    make: 'Crée ta carte', makeLead: 'Colle ton identifiant, choisis ton look, copie ta ligne.',
+    make: 'Crée ta carte', makeLead: 'Rejoins un serveur, entre ton identifiant, choisis ton look et copie ta ligne.',
+    first: 'Sois membre d’un de nos serveurs Discord : c’est ce qui active ta carte.', firstOk: 'Tu es sur un de nos serveurs : ta carte est active.', firstNo: 'On ne te trouve pas sur nos serveurs. Rejoins-en un, ta carte s’activera toute seule.',
+    discord: 'Continuer avec Discord', discordHelp: 'Remplit ton identifiant à ta place. On ne lit que lui, dans ton navigateur, et on ne garde rien.', discordFail: 'Discord n’a pas donné ton identifiant. Réessaie, ou colle-le ici.', discordOk: 'Identifiant rempli avec Discord.',
+    models: 'Modèles', modelNames: { github: 'Profil GitHub', stream: 'Site de streamer', team: 'Page d’équipe' },
     shows: { game: 'Jeu', spotify: 'Spotify', custom: 'Statut', quiet: 'Rien' }, showLabel: 'Exemple à afficher',
     cardLang: 'Langue de la carte', hide: 'Masquer des éléments',
     hides: { activity: 'Toute l’activité', spotify: 'Spotify', elapsed: 'Le temps écoulé', art: 'Les images', custom: 'Le statut personnalisé', hint: 'L’explication d’une carte vide' },
@@ -64,7 +69,7 @@ const T = {
     failed: 'Le service ne répond pas. Nouvel essai dans quelques secondes.',
     more: [
       ['Pour ton stream', 'Overlay OBS et bannière de tes réseaux, à préparer dans ton compte NoryxBot.', 'Ouvrir les outils OBS', 'https://noryxbot.com/fr/presence/#stream'],
-      ['Pour les développeurs', 'API publique et mises à jour en direct, au même format que Lanyard.', 'Lire la documentation', 'https://noryxbot.com/fr/presence/#api'],
+      ['Pour les développeurs', 'API publique et mises à jour en direct, au même format que Lanyard.', 'Lire la documentation', 'https://noryxbot.com/fr/presence/documentation/'],
       ['Ta vie privée', 'Tout reste en mémoire, rien sur disque. Quitte nos serveurs et tes données disparaissent aussitôt.', 'Lire la politique', 'https://noryxbot.com/fr/bot/confidentialite/'],
     ],
     join: 'Rejoindre NoryxBot', status: 'État du service', code: 'Code source',
@@ -76,7 +81,10 @@ const T = {
     lead: 'Your status, your game and your Spotify music in a card that updates by itself. Free, no key.',
     h1: ['Your Discord,', 'live everywhere.'],
     go: 'Make my card', about: 'What is Presence?', aboutUrl: 'https://noryxbot.com/presence/', promise: 'Ready in a minute, no sign-up',
-    make: 'Make your card', makeLead: 'Paste your ID, choose your look, copy your line.',
+    make: 'Make your card', makeLead: 'Join a server, enter your ID, choose your look and copy your line.',
+    first: 'Be a member of one of our Discord servers: that is what turns your card on.', firstOk: 'You are on one of our servers: your card is on.', firstNo: 'We can’t find you on our servers. Join one, and your card turns on by itself.',
+    discord: 'Continue with Discord', discordHelp: 'Fills in your ID for you. We only read that, in your browser, and keep nothing.', discordFail: 'Discord didn’t give your ID. Try again, or paste it here.', discordOk: 'ID filled in with Discord.',
+    models: 'Templates', modelNames: { github: 'GitHub profile', stream: 'Streamer website', team: 'Team page' },
     shows: { game: 'Game', spotify: 'Spotify', custom: 'Status', quiet: 'Nothing' }, showLabel: 'Example to show',
     cardLang: 'Card language', hide: 'Hide some parts',
     hides: { activity: 'All activity', spotify: 'Spotify', elapsed: 'Elapsed time', art: 'Images', custom: 'Custom status', hint: 'The explanation on an empty card' },
@@ -110,7 +118,7 @@ const T = {
     failed: 'The service isn’t answering. Trying again in a few seconds.',
     more: [
       ['For your stream', 'OBS overlay and a banner of your networks, set up in your NoryxBot account.', 'Open the OBS tools', 'https://noryxbot.com/presence/#stream'],
-      ['For developers', 'Public API and live updates, in the same format as Lanyard.', 'Read the documentation', 'https://noryxbot.com/presence/#api'],
+      ['For developers', 'Public API and live updates, in the same format as Lanyard.', 'Read the documentation', 'https://noryxbot.com/presence/docs/'],
       ['Your privacy', 'Everything stays in memory, nothing on disk. Leave our servers and your data is gone right away.', 'Read the policy', 'https://noryxbot.com/bot/privacy/'],
     ],
     join: 'Join NoryxBot', status: 'Service status', code: 'Source code',
@@ -120,7 +128,32 @@ const T = {
 };
 
 const NONCE = '@@nonce@@';
-const pages = new Map<Lang, string>();
+const pages = new Map<string, string>();
+
+/** Both official servers: being on one of them turns tracking on */
+const SERVERS = [['NoryxBot', 'https://discord.gg/7mTwmWcfcc'], ['Studio Zératik', 'https://discord.com/invite/asgZwmh9dT']];
+
+/**
+ * Coming back from Discord, in the browser: #access_token=…&state=… (never sent to a server). The address is cleaned
+ * first, and an answer this page didn't ask for is refused. env: what it touches of the browser, so tests can run it.
+ */
+export const DISCORD_RETURN = `function discordReturn(env, lang, done, fail) {
+  var p = new URLSearchParams(env.location.hash.slice(1));
+  if (!p.get('state')) return;
+  var asked = null;
+  try { asked = JSON.parse(env.sessionStorage.getItem('np-discord')); } catch (e) {}
+  // Discord always comes back to the same address: the language is put back first
+  if (asked && (asked.lang === 'fr' || asked.lang === 'en') && asked.lang !== lang) return env.location.replace('/?lang=' + asked.lang + env.location.hash);
+  env.sessionStorage.removeItem('np-discord');
+  env.history.replaceState(null, '', '/?lang=' + lang);
+  if (!asked || asked.state !== p.get('state')) return fail();
+  if (p.get('error') === 'access_denied') return; // cancelled
+  if (!p.get('access_token')) return fail();
+  env.fetch('https://discord.com/api/v10/users/@me', { headers: { Authorization: 'Bearer ' + p.get('access_token') } })
+    .then(function (r) { if (!r.ok) throw new Error('discord'); return r.json(); })
+    .then(function (me) { if (!/^[0-9]{17,20}$/.test(me.id)) throw new Error('id'); done(me.id); })
+    .catch(function () { fail(); });
+}`;
 
 const choices = (name: string, items: [string, string][], checked: string) =>
   items.map(([value, label]) => `<label class="chip"><input type="radio" name="${name}" value="${value}"${value === checked ? ' checked' : ''}><span>${label}</span></label>`).join('');
@@ -133,14 +166,14 @@ const ROBOT = `<svg class="bot" viewBox="-470 -330 940 660" aria-hidden="true">
 <g class="eyes"><rect x="-92" y="-40" width="40" height="78" rx="20" fill="#0A0A0A"/><rect x="52" y="-40" width="40" height="78" rx="20" fill="#0A0A0A"/></g><path d="M-64 66Q0 118 64 66" fill="none" stroke="#0A0A0A" stroke-width="17" stroke-linecap="round"/></g>
 <g transform="translate(0 92) rotate(-12)"><path d="M-415 0A415 92 0 0 0 415 0" fill="none" stroke="#C6F432" stroke-width="24" stroke-linecap="round"/><circle cx="352" cy="49" r="38" fill="#FF6B4A"/></g></svg>`;
 
-function build(lang: Lang): string {
+function build(lang: Lang, clientId?: string): string {
   const t = T[lang];
   const other = lang === 'fr' ? 'en' : 'fr';
   const swatches = Object.entries(ACCENTS)
     .map(([k, v]) => `<label class="sw" title="${t.accents[k as keyof typeof ACCENTS]}"><input type="radio" name="accent" value="${k}"${k === 'lime' ? ' checked' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="${v.dark}"/></svg><span class="vh">${t.accents[k as keyof typeof ACCENTS]}</span></label>`)
     .join('');
   // What the script needs; the texts are ours, and "<" can't close the element
-  const data = JSON.stringify({ lang, t: { ...t, more: undefined, h1: undefined, hides: undefined, shows: undefined } }).replace(/</g, '\\u003c');
+  const data = JSON.stringify({ lang, clientId, t: { ...t, more: undefined, models: undefined, modelNames: undefined, h1: undefined, hides: undefined, shows: undefined } }).replace(/</g, '\\u003c');
   return `<!doctype html>
 <html lang="${lang === 'fr' ? 'fr-CA' : 'en-CA'}">
 <head>
@@ -197,9 +230,12 @@ a.big { padding: 14px 28px; border-radius: 999px; font-size: 16px; box-shadow: 0
 @keyframes lamp { 50% { opacity: .45; } }
 .top { margin-bottom: 20px; scroll-margin-top: 20px; } .top p { margin: 0; color: #C9C9C3; }
 h2 { margin: 0 0 6px; font-size: clamp(26px, 3.4vw, 34px); line-height: 1.2; letter-spacing: -.01em; }
-.tool { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: rgba(19,19,18,.82); box-shadow: 0 30px 80px rgba(0,0,0,.35); }
+.tool { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); border: 1px solid var(--line); border-radius: 22px; overflow: clip; background: rgba(19,19,18,.82); box-shadow: 0 30px 80px rgba(0,0,0,.35); }
 .form { padding: 26px; display: grid; gap: 20px; align-content: start; }
-.form label.top, legend { display: block; margin-bottom: 8px; padding: 0; font-size: 14px; font-weight: 600; }
+.first { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: rgba(10,10,10,.5); font-size: 14px; } .first p { margin: 0; } .first.ok { border-color: rgba(198,244,50,.45); } .first.ok p::before { content: '✓ '; color: var(--lime); font-weight: 700; } .first.ok .set { display: none; } .first.no { border-color: var(--warn); }
+.pill { padding: 6px 14px; border: 1px solid #44443F; border-radius: 999px; background: none; color: var(--text); font-size: 14px; text-decoration: none; } .pill:hover { border-color: var(--lime); }
+.discord { display: flex; gap: 10px; align-items: center; justify-content: center; width: 100%; padding: 12px 16px; border: 0; border-radius: 12px; background: #5865F2; color: #fff; font-weight: 600; } .discord:hover { background: #4752C4; } .discord svg { width: 22px; height: 22px; } .discord + .help { margin-bottom: 18px; }
+.form label.top, legend, .models { display: block; margin: 0 0 8px; padding: 0; font-size: 14px; font-weight: 600; }
 input[type=text] { width: 100%; padding: 12px 14px; border: 1px solid #44443F; border-radius: 12px; background: var(--bg); color: var(--text); font: inherit; font-variant-numeric: tabular-nums; }
 .help { margin: 8px 0 0; color: var(--muted); font-size: 13px; } .help.bad { color: var(--warn); }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; } .set { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -210,9 +246,10 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; } .set { display: fle
 .sw svg { display: block; width: 32px; height: 32px; border-radius: 50%; border: 2px solid transparent; } .sw input:checked + svg { border-color: var(--text); }
 .own { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; cursor: pointer; } .own input { width: 34px; height: 30px; padding: 0; border: 0; background: none; cursor: pointer; }
 /* A fake scene behind the card, so the see-through themes show what they do */
-.stage { display: grid; grid-template: auto 1fr auto / minmax(0, 1fr); min-width: 0; min-height: 380px; border-left: 1px solid var(--line); background: #39304F linear-gradient(130deg, #17606B, #4B3A8F, #B04A4A, #5B7A1E, #17606B) 0 0 / 320% 320%; animation: scene 26s ease-in-out infinite alternate; }
+.stage { display: grid; grid-template: 1fr auto / minmax(0, 1fr); min-width: 0; min-height: 380px; border-left: 1px solid var(--line); }
+.view { display: grid; grid-template: auto 1fr / minmax(0, 1fr); background: #39304F linear-gradient(130deg, #17606B, #4B3A8F, #B04A4A, #5B7A1E, #17606B) 0 0 / 320% 320%; animation: scene 26s ease-in-out infinite alternate; }
 @keyframes scene { to { background-position: 100% 100%; } }
-.stage.light { background-image: linear-gradient(130deg, #DDF0E4, #E4E0F7, #F8E0D9, #EDF5CF, #DDF0E4); }
+.view.light { background-image: linear-gradient(130deg, #DDF0E4, #E4E0F7, #F8E0D9, #EDF5CF, #DDF0E4); }
 .bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 16px 18px; } .bar .tabs { margin: 0; padding: 3px; border-radius: 10px; background: #0A0A0A; }
 details summary { cursor: pointer; font-size: 14px; font-weight: 600; } .ticks { display: grid; gap: 9px; margin-top: 12px; } .ticks label { display: flex; gap: 10px; align-items: center; font-size: 14px; cursor: pointer; } .ticks input { width: 18px; height: 18px; margin: 0; accent-color: var(--lime); }
 .ticks label[hidden] { display: none; }
@@ -231,7 +268,9 @@ button { font: inherit; cursor: pointer; } .tabs button { padding: 4px 12px; bor
 .row dt { font-weight: 600; } .row dd { margin: 0; } .row .got { color: var(--muted); } .row .got.ok { color: var(--lime); } .row .why { color: var(--muted); font-size: 15px; } .row .why:empty { display: none; }
 .more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; margin-bottom: 64px; } .more h3 { margin: 0 0 6px; font-size: 18px; } .more p { margin: 0 0 10px; color: var(--muted); font-size: 15px; }
 footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; } footer p { margin: 0 auto 0 0; }
-@media (max-width: 800px) { .tool, .more { grid-template-columns: minmax(0, 1fr); } .stage { border-left: 0; border-top: 1px solid var(--line); min-height: 0; } .form { padding: 20px; } .row { grid-template-columns: 1fr auto; } .row .why { grid-column: 1 / -1; } .check { margin: 52px 0; padding: 22px 20px; } .hero { grid-template-columns: minmax(0, 1fr); padding: 12px 0 44px; } .show { height: 330px; width: min(100%, 460px); margin-inline: auto; } .ring { width: 310px; height: 310px; margin: -155px; } .bot { width: 230px; margin: -58px 0 0 -115px; } .show .a { width: 62%; } .show .b { width: 48%; top: 76px; } .show .c { width: 70%; right: 0; } }
+/* The form is long: the card and its line stay in sight while choosing */
+@media (min-width: 801px) { .shot { place-items: start center; padding: 40px 22px 60px; } .shot img { position: sticky; top: calc(45vh - 64px); } .code { position: sticky; bottom: 0; } }
+@media (max-width: 800px) { .tool, .more { grid-template-columns: minmax(0, 1fr); } .stage { display: contents; } .view { order: -1; position: sticky; top: 0; z-index: 2; border-bottom: 1px solid var(--line); border-radius: 21px 21px 0 0; } .bar { padding: 10px 12px; } .bar .tabs button { padding: 4px 9px; font-size: 13px; } .shot { padding: 2px 16px 14px; } .code { order: 2; } #make { scroll-margin-top: 14px; } .form { padding: 20px; } .row { grid-template-columns: 1fr auto; } .row .why { grid-column: 1 / -1; } .check { margin: 52px 0; padding: 22px 20px; } .hero { grid-template-columns: minmax(0, 1fr); padding: 12px 0 44px; } .show { height: 330px; width: min(100%, 460px); margin-inline: auto; } .ring { width: 310px; height: 310px; margin: -155px; } .bot { width: 230px; margin: -58px 0 0 -115px; } .show .a { width: 62%; } .show .b { width: 48%; top: 76px; } .show .c { width: 70%; right: 0; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -253,16 +292,18 @@ footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; b
 <div class="top" id="make"><h2>${t.make}</h2><p>${t.makeLead}</p></div>
 <section class="tool" aria-label="${t.previewAlt}">
 <form class="form" id="form">
-<div><label class="top" for="id">${t.idLabel}</label><input id="id" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="24" placeholder="123456789012345678" aria-describedby="help"><p class="help" id="help" aria-live="polite">${t.idHelp}</p></div>
+<div class="first" id="first"><p>${t.first}</p><div class="set">${SERVERS.map(([name, url]) => `<a class="pill" href="${url}" target="_blank" rel="noopener">${name}</a>`).join('')}</div></div>
+<div>${clientId ? `<button type="button" class="discord" id="discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.3 4.4A19.8 19.8 0 0 0 15.4 3l-.6 1.3a18.3 18.3 0 0 0-5.6 0L8.6 3a19.7 19.7 0 0 0-4.9 1.4C.5 9-.3 13.6.1 18.1a19.9 19.9 0 0 0 6 3l1.3-2.1a12.9 12.9 0 0 1-2-1l.5-.4a14.2 14.2 0 0 0 12.2 0l.5.4a12.9 12.9 0 0 1-2 1l1.3 2.1a19.8 19.8 0 0 0 6-3c.5-5.2-.9-9.7-3.6-13.7ZM8 15.3c-1.2 0-2.2-1.1-2.2-2.4S6.8 10.5 8 10.5s2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Zm8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Z"/></svg>${t.discord}</button><p class="help">${t.discordHelp}</p>` : ''}<label class="top" for="id">${t.idLabel}</label><input id="id" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="24" placeholder="123456789012345678" aria-describedby="help"><p class="help" id="help" aria-live="polite">${t.idHelp}</p></div>
+<div role="group" aria-labelledby="models"><p class="models" id="models">${t.models}</p><div class="set">${Object.entries(t.modelNames).map(([k, v]) => `<button type="button" class="pill" data-model="${k}">${v}</button>`).join('')}</div></div>
 <fieldset><legend>${t.size}</legend><div class="set">${choices('size', Object.entries(t.sizes), 'card')}</div></fieldset>
 <fieldset><legend>${t.theme}</legend><div class="set">${choices('theme', THEMES.map((k) => [k, t.themes[k]]), 'dark')}</div></fieldset>
 <fieldset><legend>${t.accent}</legend><div class="set">${swatches}<label class="own"><input type="color" id="own" value="#ff8800">${t.custom}</label></div></fieldset>
 <fieldset><legend>${t.cardLang}</legend><div class="set">${choices('lang', [['fr', 'Français'], ['en', 'English']], lang)}</div></fieldset>
 <details><summary>${t.hide}</summary><div class="ticks">${Object.entries(t.hides).map(([k, v]) => `<label><input type="checkbox" name="hide" value="${k}">${v}</label>`).join('')}</div></details>
 </form>
-<div class="stage" id="stage">
-<div class="bar"><span class="tag" id="tag">${t.example}</span><div class="tabs" id="shows" role="group" aria-label="${t.showLabel}">${Object.entries(t.shows).map(([k, v]) => `<button type="button" data-show="${k}" aria-pressed="${k === 'game'}">${v}</button>`).join('')}</div></div>
-<div class="shot"><img id="shot" src="/v1/example/card.svg?lang=${lang}" width="460" height="128" alt="${t.previewAlt}"></div>
+<div class="stage">
+<div class="view" id="view"><div class="bar"><span class="tag" id="tag">${t.example}</span><div class="tabs" id="shows" role="group" aria-label="${t.showLabel}">${Object.entries(t.shows).map(([k, v]) => `<button type="button" data-show="${k}" aria-pressed="${k === 'game'}">${v}</button>`).join('')}</div></div>
+<div class="shot"><img id="shot" src="/v1/example/card.svg?lang=${lang}" width="460" height="128" alt="${t.previewAlt}"></div></div>
 <div class="code"><div class="tabs" id="formats">${Object.entries(t.formats).map(([k, v]) => `<button type="button" data-format="${k}" aria-pressed="${k === 'html'}">${v}</button>`).join('')}</div>
 <div class="line"><code id="line" tabindex="0">${t.lineHelp}</code><button type="button" class="main" id="copy" disabled>${t.copy}</button></div></div>
 </div>
@@ -289,6 +330,7 @@ footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; b
   var FITS = { card: ['activity', 'spotify', 'elapsed', 'art', 'custom', 'hint'], compact: ['activity', 'spotify', 'elapsed', 'custom'], spotify: ['elapsed', 'art', 'hint'] };
   var ws = null, beat = null, retry = null, followed = '';
 
+  ${clientId ? DISCORD_RETURN : ''}
   function pick(name) { var x = document.querySelector('input[name=' + name + ']:checked'); return x ? x.value : ''; }
   function id() { return $('id').value.replace(/\\s/g, ''); }
   function valid() { return /^\\d{17,20}$/.test(id()); }
@@ -316,11 +358,17 @@ footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; b
     // The Spotify card only knows two situations
     var two = pick('size') === 'spotify';
     document.querySelectorAll('[data-show]').forEach(function (x) { x.hidden = two && (x.dataset.show === 'game' || x.dataset.show === 'custom'); x.setAttribute('aria-pressed', String(x.dataset.show === show)); });
-    $('stage').className = 'stage' + (pick('theme') === 'light' ? ' light' : '');
+    $('view').className = 'view' + (pick('theme') === 'light' ? ' light' : '');
     $('tag').textContent = ok ? t.real : t.example;
     $('tag').className = 'tag' + (ok ? ' live' : '');
     $('line').textContent = !ok ? t.lineHelp : format === 'md' ? '![' + t.alt + '](' + url + ')' : '<img src="' + url + '" alt="' + t.alt + '" width="' + size[0] + '" height="' + size[1] + '">';
     $('copy').disabled = !ok;
+    [].forEach.call($('formats').children, function (x) { x.setAttribute('aria-pressed', String(x.dataset.format === format)); });
+  }
+  /** The step about the servers. on: true (member), false (not found), null (unknown) */
+  function first(on) {
+    $('first').className = 'first' + (on === null ? '' : on ? ' ok' : ' no');
+    $('first').children[0].textContent = on === null ? t.first : on ? t.firstOk : t.firstNo;
   }
 
   function row(key, got, ok, why) {
@@ -332,6 +380,7 @@ footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; b
   }
   /** What was received, and what the missing parts can mean. p: the presence, null when not tracked */
   function explain(p) {
+    first(!!p);
     $('rows').hidden = false;
     $('links').hidden = !p;
     $('lead').textContent = t.checkLead;
@@ -344,6 +393,7 @@ footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; b
     row('custom', off ? null : p.custom_status ? t.yes : t.no, !off && !!p.custom_status, !off && p.custom_status ? '' : t.customNo);
   }
   function trouble(text) {
+    first(null);
     $('rows').hidden = true;
     $('links').hidden = true;
     $('lead').textContent = text;
@@ -420,7 +470,6 @@ footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; b
     var b = e.target.closest('button');
     if (!b) return;
     format = b.dataset.format;
-    [].forEach.call(this.children, function (x) { x.setAttribute('aria-pressed', String(x === b)); });
     draw();
   });
   $('copy').addEventListener('click', function () {
@@ -428,6 +477,35 @@ footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; b
     navigator.clipboard.writeText($('line').textContent).then(function () { b.textContent = t.copied; }, function () { b.textContent = t.copyFail; });
     setTimeout(function () { b.textContent = t.copy; }, 2000);
   });
+  // Templates: a good start for each place, everything can still be changed
+  var MODELS = { github: ['card', 'dark', 'lime', 'md'], stream: ['spotify', 'midnight', 'violet', 'html'], team: ['compact', 'light', 'blue', 'html'] };
+  $('form').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-model]');
+    if (!b) return;
+    var m = MODELS[b.dataset.model];
+    ['size', 'theme', 'accent'].forEach(function (name, i) { document.querySelector('input[name=' + name + '][value=' + m[i] + ']').checked = true; });
+    own = false;
+    format = m[3];
+    show = m[0] === 'spotify' ? 'spotify' : 'game';
+    draw();
+  });
+  if (D.clientId) {
+    $('discord').addEventListener('click', function () {
+      var state = [].map.call(crypto.getRandomValues(new Uint8Array(16)), function (n) { return n.toString(16).padStart(2, '0'); }).join('');
+      sessionStorage.setItem('np-discord', JSON.stringify({ state: state, lang: D.lang }));
+      location.href = 'https://discord.com/oauth2/authorize?' + new URLSearchParams({ client_id: D.clientId, response_type: 'token', redirect_uri: location.origin + '/', scope: 'identify', state: state });
+    });
+    discordReturn(window, D.lang, function (who) {
+      $('id').value = who;
+      $('id').dispatchEvent(new Event('input'));
+      $('help').textContent = t.discordOk;
+      $('make').scrollIntoView();
+    }, function () {
+      $('help').textContent = t.discordFail;
+      $('help').className = 'help bad';
+      $('make').scrollIntoView();
+    });
+  }
   // A page kept by the browser can come back with an ID already typed
   if (valid()) follow(id());
   draw();
@@ -437,9 +515,10 @@ footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; b
 </html>`;
 }
 
-export function homePage(lang: Lang): { html: string; nonce: string } {
-  let page = pages.get(lang);
-  if (!page) pages.set(lang, (page = build(lang)));
+export function homePage(lang: Lang, clientId?: string): { html: string; nonce: string } {
+  const key = `${lang} ${clientId ?? ''}`;
+  let page = pages.get(key);
+  if (!page) pages.set(key, (page = build(lang, clientId)));
   const nonce = randomBytes(16).toString('base64');
   return { html: page.replaceAll(NONCE, nonce), nonce };
 }

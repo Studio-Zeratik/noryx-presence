@@ -19,7 +19,7 @@ async function main() {
   const port = config.port();
   const tracker = new PresenceTracker();
 
-  const app = createApp(tracker);
+  const app = createApp(tracker, config.clientId());
   const server = serve({ fetch: app.fetch, port, hostname: config.host() }, (info) => log.info(`API on http://localhost:${info.port}/v1 and ws://localhost:${info.port}/socket`));
   const socket = attachPresenceSocket(server as Server, tracker);
   const bot = await startPresenceBot(cfg, tracker);

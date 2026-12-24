@@ -259,6 +259,9 @@ npm test
 npm run build && npm start
 ```
 
+The home page can fill in people's Discord ID for them ("Continue with Discord"): add your address in the Discord Developer
+Portal (OAuth2 → Redirects) and set `PRESENCE_CLIENT_ID`. The browser asks Discord directly; the service never sees that access.
+
 Put it behind a reverse proxy with HTTPS: forward WebSocket upgrades on `/socket`, and always set
 `CF-Connecting-IP` to the visitor's address (the rate limits use it), so nobody can choose their own.
 

@@ -4,19 +4,20 @@ import { homeLang, homePage } from './home.js';
 import { presenceRoutes, socketSources } from './routes.js';
 import type { PresenceTracker } from './tracker.js';
 
-export function createApp(tracker: PresenceTracker) {
+/** clientId: the Discord application "Continue with Discord" goes through; without it, the button is not there */
+export function createApp(tracker: PresenceTracker, clientId?: string) {
   const app = new Hono();
   // People get a page, programs get the service information
   app.get('/', (c) => {
     c.header('Vary', 'Accept, Accept-Language');
     if (!c.req.header('accept')?.includes('text/html')) return c.redirect('/v1');
-    const { html, nonce } = homePage(homeLang(c.req.query('lang'), c.req.header('accept-language')));
+    const { html, nonce } = homePage(homeLang(c.req.query('lang'), c.req.header('accept-language')), clientId);
     c.header('Cache-Control', 'no-store');
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Referrer-Policy', 'no-referrer');
     c.header(
       'Content-Security-Policy',
-      `default-src 'none'; img-src 'self' data:; font-src 'self'; connect-src 'self'${socketSources(c)}; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      `default-src 'none'; img-src 'self' data:; font-src 'self'; connect-src 'self'${socketSources(c)}${clientId ? ' https://discord.com' : ''}; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     );
     return c.html(html);
   });
