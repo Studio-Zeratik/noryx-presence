@@ -1,6 +1,7 @@
 /**
- * Home page of the service (presence.noryxbot.com): see your real card live, choose its look, copy the line, and
- * understand why something is missing from it. In French or in English.
+ * Home page of the service (presence.noryxbot.com): the place to make a card. See your real card live, choose its look,
+ * copy the line, and understand why something is missing from it. In French or in English.
+ * What Presence is, the tools for streams and the documentation are on noryxbot.com/presence, so nothing is there twice.
  *
  * The ID typed there goes nowhere but to this service's own API: it is not stored and not put in the page's address.
  * Texts coming from Discord are only ever shown inside the card (escaped, in an <img>).
@@ -25,9 +26,14 @@ export function homeLang(asked: string | undefined, accepted: string | undefined
 
 const T = {
   fr: {
-    title: 'NoryxBot Presence : ton statut Discord, en direct sur ton site',
+    title: 'Crée ta carte Discord en direct – NoryxBot Presence',
     lead: 'Ton statut, ton jeu et ta musique Spotify dans une carte qui se met à jour toute seule. Gratuit, sans clé.',
-    h1: 'Ton Discord, en direct partout.',
+    h1: ['Ton Discord,', 'en direct partout.'],
+    go: 'Créer ma carte', about: 'C’est quoi, Presence?', aboutUrl: 'https://noryxbot.com/fr/presence/', promise: 'Prête en une minute, sans inscription',
+    make: 'Crée ta carte', makeLead: 'Colle ton identifiant, choisis ton look, copie ta ligne.',
+    shows: { game: 'Jeu', spotify: 'Spotify', custom: 'Statut', quiet: 'Rien' }, showLabel: 'Exemple à afficher',
+    cardLang: 'Langue de la carte', hide: 'Masquer des éléments',
+    hides: { activity: 'Toute l’activité', spotify: 'Spotify', elapsed: 'Le temps écoulé', art: 'Les images', custom: 'Le statut personnalisé', hint: 'L’explication d’une carte vide' },
     idLabel: 'Ton identifiant Discord',
     idHelp: 'Discord → Paramètres → Avancés → Mode développeur. Ensuite, clic droit sur ton nom → Copier l’identifiant.',
     idBad: 'Un identifiant Discord contient seulement des chiffres (17 à 20).',
@@ -57,8 +63,8 @@ const T = {
     starting: 'Le service redémarre. Nouvel essai dans quelques secondes.',
     failed: 'Le service ne répond pas. Nouvel essai dans quelques secondes.',
     more: [
-      ['Pour ton stream', 'Overlay OBS et bannière de tes réseaux, à préparer dans ton compte NoryxBot.', 'Ouvrir les outils OBS', 'https://noryxbot.com/fr/presence/'],
-      ['Pour les développeurs', 'API publique et mises à jour en direct, au même format que Lanyard.', 'Lire la documentation', 'https://github.com/Studio-Zeratik/noryx-presence#the-api'],
+      ['Pour ton stream', 'Overlay OBS et bannière de tes réseaux, à préparer dans ton compte NoryxBot.', 'Ouvrir les outils OBS', 'https://noryxbot.com/fr/presence/#stream'],
+      ['Pour les développeurs', 'API publique et mises à jour en direct, au même format que Lanyard.', 'Lire la documentation', 'https://noryxbot.com/fr/presence/#api'],
       ['Ta vie privée', 'Tout reste en mémoire, rien sur disque. Quitte nos serveurs et tes données disparaissent aussitôt.', 'Lire la politique', 'https://noryxbot.com/fr/bot/confidentialite/'],
     ],
     join: 'Rejoindre NoryxBot', status: 'État du service', code: 'Code source',
@@ -66,9 +72,14 @@ const T = {
     other: 'English',
   },
   en: {
-    title: 'NoryxBot Presence: your live Discord status on your website',
+    title: 'Make your live Discord card – NoryxBot Presence',
     lead: 'Your status, your game and your Spotify music in a card that updates by itself. Free, no key.',
-    h1: 'Your Discord, live everywhere.',
+    h1: ['Your Discord,', 'live everywhere.'],
+    go: 'Make my card', about: 'What is Presence?', aboutUrl: 'https://noryxbot.com/presence/', promise: 'Ready in a minute, no sign-up',
+    make: 'Make your card', makeLead: 'Paste your ID, choose your look, copy your line.',
+    shows: { game: 'Game', spotify: 'Spotify', custom: 'Status', quiet: 'Nothing' }, showLabel: 'Example to show',
+    cardLang: 'Card language', hide: 'Hide some parts',
+    hides: { activity: 'All activity', spotify: 'Spotify', elapsed: 'Elapsed time', art: 'Images', custom: 'Custom status', hint: 'The explanation on an empty card' },
     idLabel: 'Your Discord ID',
     idHelp: 'Discord → Settings → Advanced → Developer Mode. Then right-click your name → Copy User ID.',
     idBad: 'A Discord ID only contains numbers (17 to 20 of them).',
@@ -98,8 +109,8 @@ const T = {
     starting: 'The service is restarting. Trying again in a few seconds.',
     failed: 'The service isn’t answering. Trying again in a few seconds.',
     more: [
-      ['For your stream', 'OBS overlay and a banner of your networks, set up in your NoryxBot account.', 'Open the OBS tools', 'https://noryxbot.com/presence/'],
-      ['For developers', 'Public API and live updates, in the same format as Lanyard.', 'Read the documentation', 'https://github.com/Studio-Zeratik/noryx-presence#the-api'],
+      ['For your stream', 'OBS overlay and a banner of your networks, set up in your NoryxBot account.', 'Open the OBS tools', 'https://noryxbot.com/presence/#stream'],
+      ['For developers', 'Public API and live updates, in the same format as Lanyard.', 'Read the documentation', 'https://noryxbot.com/presence/#api'],
       ['Your privacy', 'Everything stays in memory, nothing on disk. Leave our servers and your data is gone right away.', 'Read the policy', 'https://noryxbot.com/bot/privacy/'],
     ],
     join: 'Join NoryxBot', status: 'Service status', code: 'Source code',
@@ -114,6 +125,14 @@ const pages = new Map<Lang, string>();
 const choices = (name: string, items: [string, string][], checked: string) =>
   items.map(([value, label]) => `<label class="chip"><input type="radio" name="${name}" value="${value}"${value === checked ? ' checked' : ''}><span>${label}</span></label>`).join('');
 
+/** NoryxBot's robot and its orbit, drawn in the page so it can blink */
+const ROBOT = `<svg class="bot" viewBox="-470 -330 940 660" aria-hidden="true">
+<g transform="translate(0 92) rotate(-12)"><path d="M-415 0A415 92 0 0 1 415 0" fill="none" stroke="#C6F432" stroke-width="20" stroke-linecap="round" opacity=".35"/></g>
+<g transform="translate(0 -42) rotate(-7) scale(1.28)"><path d="M0-118V-170L22-196" fill="none" stroke="#C6F432" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/><circle class="lamp" cx="26" cy="-202" r="22" fill="#FF6B4A"/>
+<rect x="-194" y="-34" width="48" height="116" rx="18" fill="#C6F432"/><rect x="146" y="-34" width="48" height="116" rx="18" fill="#C6F432"/><rect x="-162" y="-126" width="324" height="282" rx="78" fill="#C6F432"/>
+<g class="eyes"><rect x="-92" y="-40" width="40" height="78" rx="20" fill="#0A0A0A"/><rect x="52" y="-40" width="40" height="78" rx="20" fill="#0A0A0A"/></g><path d="M-64 66Q0 118 64 66" fill="none" stroke="#0A0A0A" stroke-width="17" stroke-linecap="round"/></g>
+<g transform="translate(0 92) rotate(-12)"><path d="M-415 0A415 92 0 0 0 415 0" fill="none" stroke="#C6F432" stroke-width="24" stroke-linecap="round"/><circle cx="352" cy="49" r="38" fill="#FF6B4A"/></g></svg>`;
+
 function build(lang: Lang): string {
   const t = T[lang];
   const other = lang === 'fr' ? 'en' : 'fr';
@@ -121,7 +140,7 @@ function build(lang: Lang): string {
     .map(([k, v]) => `<label class="sw" title="${t.accents[k as keyof typeof ACCENTS]}"><input type="radio" name="accent" value="${k}"${k === 'lime' ? ' checked' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="${v.dark}"/></svg><span class="vh">${t.accents[k as keyof typeof ACCENTS]}</span></label>`)
     .join('');
   // What the script needs; the texts are ours, and "<" can't close the element
-  const data = JSON.stringify({ lang, t: { ...t, more: undefined } }).replace(/</g, '\\u003c');
+  const data = JSON.stringify({ lang, t: { ...t, more: undefined, h1: undefined, hides: undefined, shows: undefined } }).replace(/</g, '\\u003c');
   return `<!doctype html>
 <html lang="${lang === 'fr' ? 'fr-CA' : 'en-CA'}">
 <head>
@@ -130,6 +149,9 @@ function build(lang: Lang): string {
 <title>${t.title}</title>
 <meta name="description" content="${t.lead}">
 <meta name="theme-color" content="#0A0A0A">
+<link rel="canonical" href="https://presence.noryxbot.com/?lang=${lang}">
+<link rel="alternate" hreflang="fr" href="https://presence.noryxbot.com/?lang=fr"><link rel="alternate" hreflang="en" href="https://presence.noryxbot.com/?lang=en">
+<meta property="og:title" content="${t.title}"><meta property="og:description" content="${t.lead}"><meta property="og:image" content="https://noryxbot.com/presence/og-image.png"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230A0A0A'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23C6F432'/%3E%3C/svg%3E">
 <style nonce="${NONCE}">
 @font-face { font-family: 'Poppins'; font-weight: 700 900; font-display: swap; src: url('/v1/fonts/Poppins-Bold.ttf') format('truetype'); }
@@ -137,17 +159,45 @@ function build(lang: Lang): string {
 @font-face { font-family: 'Poppins'; font-weight: 400; font-display: swap; src: url('/v1/fonts/Poppins-Regular.ttf') format('truetype'); }
 :root { color-scheme: dark; --bg: #0A0A0A; --panel: #131312; --line: #2A2A27; --text: #F5F5F2; --muted: #A9A9A3; --lime: #C6F432; --warn: #FFC94A; }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 400 16px/1.55 'Poppins', 'Segoe UI', system-ui, sans-serif; }
+html { scroll-behavior: smooth; overflow-x: clip; background: var(--bg); }
+body { position: relative; margin: 0; overflow-x: clip; color: var(--text); font: 400 16px/1.55 'Poppins', 'Segoe UI', system-ui, sans-serif; }
 a { color: var(--lime); text-underline-offset: 3px; }
 :focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; border-radius: 6px; }
 .wrap { width: min(1060px, 100% - 40px); margin-inline: auto; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0; }
 .brand { color: var(--text); font-weight: 700; font-size: 18px; text-decoration: none; } .brand b { color: var(--lime); } .brand span { color: var(--muted); font-weight: 400; }
-h1 { margin: 34px 0 10px; max-width: 14em; font-size: clamp(32px, 5.4vw, 54px); line-height: 1.08; letter-spacing: -.025em; text-wrap: balance; }
-.lead { margin: 0 0 34px; max-width: 36em; color: var(--muted); font-size: 18px; }
-h2 { margin: 0 0 6px; font-size: 25px; line-height: 1.2; letter-spacing: -.01em; }
-.tool { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: var(--panel); }
+/* The site's sky: soft lights that drift behind the page */
+.sky { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.sky i { position: absolute; border-radius: 50%; animation: drift 24s ease-in-out infinite alternate; }
+.sky i:nth-child(1) { left: -14vw; top: -120px; width: 720px; height: 720px; background: radial-gradient(closest-side, rgba(198,244,50,.2), transparent); }
+.sky i:nth-child(2) { right: -16vw; top: 180px; width: 860px; height: 860px; background: radial-gradient(closest-side, rgba(255,107,74,.19), transparent); animation-duration: 31s; animation-direction: alternate-reverse; }
+.sky i:nth-child(3) { left: 14vw; top: 620px; width: 900px; height: 900px; background: radial-gradient(closest-side, rgba(110,91,255,.22), transparent); animation-duration: 37s; }
+.sky i:nth-child(4) { right: -10vw; top: 1180px; width: 760px; height: 760px; background: radial-gradient(closest-side, rgba(198,244,50,.13), transparent); animation-duration: 29s; }
+@keyframes drift { to { transform: translate3d(70px, 50px, 0) scale(1.12); } }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 24px; align-items: center; padding: 26px 0 60px; }
+h1 { margin: 0 0 16px; font-size: clamp(38px, 4.9vw, 58px); line-height: 1.04; letter-spacing: -.035em; } h1 span { display: block; } h1 span + span { color: var(--lime); }
+.lead { margin: 0 0 26px; max-width: 30em; color: #C9C9C3; font-size: 18px; }
+.go { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+a.big { padding: 14px 28px; border-radius: 999px; font-size: 16px; box-shadow: 0 10px 34px rgba(198,244,50,.24); transition: transform .2s, box-shadow .2s; } a.big:hover { transform: translateY(-2px); box-shadow: 0 14px 44px rgba(198,244,50,.36); }
+.ghost { padding: 12px 22px; border: 1px solid #44443F; border-radius: 999px; background: rgba(10,10,10,.4); color: var(--text); font-size: 15px; font-weight: 600; text-decoration: none; } .ghost:hover { border-color: var(--lime); }
+.promise { margin: 16px 0 0; color: var(--muted); font-size: 14px; }
+/* The robot, with real cards floating around it */
+.show { position: relative; height: 430px; } .show > * { position: absolute; }
+.show::before { content: ''; position: absolute; left: 50%; top: 50%; width: 400px; height: 400px; margin: -200px; border-radius: 50%; background: radial-gradient(closest-side, rgba(198,244,50,.24), transparent); animation: glow 5s ease-in-out infinite alternate; }
+.ring { left: 50%; top: 50%; width: 430px; height: 430px; margin: -215px; border: 1.5px dashed rgba(198,244,50,.28); border-radius: 50%; animation: turn 90s linear infinite; }
+.bot { left: 50%; top: 50%; width: 330px; margin: -92px 0 0 -165px; overflow: visible; animation: float 7s ease-in-out infinite; }
+.eyes { transform-box: fill-box; transform-origin: center; animation: blink 5.5s infinite; } .lamp { animation: lamp 2.4s ease-in-out infinite; }
+.show img { border-radius: 20px; filter: drop-shadow(0 16px 30px rgba(0,0,0,.5)); animation: float 8s ease-in-out infinite; }
+.show .a { left: 0; top: -14px; width: 300px; animation-delay: -2s; } .show .b { right: 0; top: 104px; width: 224px; animation-delay: -5s; animation-duration: 9s; } .show .c { right: 10px; bottom: 4px; width: 330px; animation-delay: -3.5s; animation-duration: 10s; }
+@keyframes float { 50% { transform: translateY(-11px); } }
+@keyframes glow { to { transform: scale(1.14); } }
+@keyframes turn { to { transform: rotate(1turn); } }
+@keyframes blink { 0%, 94%, 100% { transform: none; } 97% { transform: scaleY(.08); } }
+@keyframes lamp { 50% { opacity: .45; } }
+.top { margin-bottom: 20px; scroll-margin-top: 20px; } .top p { margin: 0; color: #C9C9C3; }
+h2 { margin: 0 0 6px; font-size: clamp(26px, 3.4vw, 34px); line-height: 1.2; letter-spacing: -.01em; }
+.tool { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: rgba(19,19,18,.82); box-shadow: 0 30px 80px rgba(0,0,0,.35); }
 .form { padding: 26px; display: grid; gap: 20px; align-content: start; }
 .form label.top, legend { display: block; margin-bottom: 8px; padding: 0; font-size: 14px; font-weight: 600; }
 input[type=text] { width: 100%; padding: 12px 14px; border: 1px solid #44443F; border-radius: 12px; background: var(--bg); color: var(--text); font: inherit; font-variant-numeric: tabular-nums; }
@@ -160,41 +210,60 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; } .set { display: fle
 .sw svg { display: block; width: 32px; height: 32px; border-radius: 50%; border: 2px solid transparent; } .sw input:checked + svg { border-color: var(--text); }
 .own { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; cursor: pointer; } .own input { width: 34px; height: 30px; padding: 0; border: 0; background: none; cursor: pointer; }
 /* A fake scene behind the card, so the see-through themes show what they do */
-.stage { display: grid; grid-template: auto 1fr auto / minmax(0, 1fr); min-width: 0; min-height: 380px; border-left: 1px solid var(--line); background: #1B2A3A linear-gradient(160deg, #22495A 0%, #39304F 55%, #6B3B3A 100%); }
-.stage.light { background: #DDE4E8 linear-gradient(160deg, #E8EEF0, #CBD6DC); }
-.tag { justify-self: start; margin: 18px; padding: 4px 12px; border-radius: 999px; background: #0A0A0A; color: var(--text); font-size: 13px; }
+.stage { display: grid; grid-template: auto 1fr auto / minmax(0, 1fr); min-width: 0; min-height: 380px; border-left: 1px solid var(--line); background: #39304F linear-gradient(130deg, #17606B, #4B3A8F, #B04A4A, #5B7A1E, #17606B) 0 0 / 320% 320%; animation: scene 26s ease-in-out infinite alternate; }
+@keyframes scene { to { background-position: 100% 100%; } }
+.stage.light { background-image: linear-gradient(130deg, #DDF0E4, #E4E0F7, #F8E0D9, #EDF5CF, #DDF0E4); }
+.bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 16px 18px; } .bar .tabs { margin: 0; padding: 3px; border-radius: 10px; background: #0A0A0A; }
+details summary { cursor: pointer; font-size: 14px; font-weight: 600; } .ticks { display: grid; gap: 9px; margin-top: 12px; } .ticks label { display: flex; gap: 10px; align-items: center; font-size: 14px; cursor: pointer; } .ticks input { width: 18px; height: 18px; margin: 0; accent-color: var(--lime); }
+.ticks label[hidden] { display: none; }
+.tag { padding: 4px 12px; border-radius: 999px; background: #0A0A0A; color: var(--text); font-size: 13px; }
 .tag.live::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--lime); }
 .shot { display: grid; place-items: center; padding: 10px 22px 24px; } .shot img { display: block; max-width: 100%; height: auto; }
 .code { padding: 16px 18px 18px; background: #0A0A0A; border-top: 1px solid var(--line); }
+[hidden] { display: none !important; }
+.code:has(button:disabled) :is(pre, code) { white-space: normal; }
 .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 button { font: inherit; cursor: pointer; } .tabs button { padding: 4px 12px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 14px; } .tabs button[aria-pressed=true] { background: #2A2A27; color: var(--text); }
 .line { display: flex; gap: 12px; align-items: center; } .line code { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #44443F transparent; white-space: nowrap; padding: 4px 0; color: #DADAD4; font: 13px/1.6 ui-monospace, Consolas, monospace; }
 .main { padding: 9px 18px; border: 0; border-radius: 10px; background: var(--lime); color: #0A0A0A; font-size: 14px; font-weight: 600; white-space: nowrap; text-decoration: none; display: inline-block; } .main:disabled { opacity: .4; cursor: default; }
-.check { margin: 72px 0; } .check > p { margin: 0 0 20px; color: var(--muted); }
+.check { margin: 72px 0; padding: 30px; border: 1px solid var(--line); border-radius: 22px; background: rgba(19,19,18,.72); } .check > p { margin: 0 0 20px; color: #C9C9C3; } .check > p:last-of-type { margin-bottom: 0; }
 .rows { margin: 0; border-top: 1px solid var(--line); } .row { display: grid; grid-template-columns: 190px 140px minmax(0, 1fr); gap: 6px 20px; padding: 15px 0; border-bottom: 1px solid var(--line); }
 .row dt { font-weight: 600; } .row dd { margin: 0; } .row .got { color: var(--muted); } .row .got.ok { color: var(--lime); } .row .why { color: var(--muted); font-size: 15px; } .row .why:empty { display: none; }
 .more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; margin-bottom: 64px; } .more h3 { margin: 0 0 6px; font-size: 18px; } .more p { margin: 0 0 10px; color: var(--muted); font-size: 15px; }
 footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; } footer p { margin: 0 auto 0 0; }
-@media (max-width: 800px) { .tool, .more { grid-template-columns: minmax(0, 1fr); } .stage { border-left: 0; border-top: 1px solid var(--line); min-height: 0; } .form { padding: 20px; } .row { grid-template-columns: 1fr auto; } .row .why { grid-column: 1 / -1; } .check { margin: 52px 0; } h1 { margin-top: 18px; } }
+@media (max-width: 800px) { .tool, .more { grid-template-columns: minmax(0, 1fr); } .stage { border-left: 0; border-top: 1px solid var(--line); min-height: 0; } .form { padding: 20px; } .row { grid-template-columns: 1fr auto; } .row .why { grid-column: 1 / -1; } .check { margin: 52px 0; padding: 22px 20px; } .hero { grid-template-columns: minmax(0, 1fr); padding: 12px 0 44px; } .show { height: 330px; width: min(100%, 460px); margin-inline: auto; } .ring { width: 310px; height: 310px; margin: -155px; } .bot { width: 230px; margin: -58px 0 0 -115px; } .show .a { width: 62%; } .show .b { width: 48%; top: 76px; } .show .c { width: 70%; right: 0; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
+<div class="sky" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <div class="wrap">
 <header><a class="brand" href="${lang === 'fr' ? 'https://noryxbot.com/fr/' : 'https://noryxbot.com/'}">noryx<b>bot</b> <span>presence</span></a><a href="/?lang=${other}" hreflang="${other}" lang="${other}">${t.other}</a></header>
 <main>
-<h1>${t.h1}</h1>
+<section class="hero">
+<div><h1><span>${t.h1[0]}</span> <span>${t.h1[1]}</span></h1>
 <p class="lead">${t.lead}</p>
+<div class="go"><a class="main big" href="#make">${t.go}</a><a class="ghost" href="${t.aboutUrl}">${t.about}</a></div>
+<p class="promise">${t.promise}</p></div>
+<div class="show" aria-hidden="true"><span class="ring"></span>${ROBOT}
+<img class="a" src="/v1/example/card.svg?lang=${lang}&amp;theme=midnight&amp;accent=cyan" width="460" height="128" alt="">
+<img class="b" src="/v1/example/card.svg?lang=${lang}&amp;size=compact&amp;show=custom&amp;accent=coral" width="340" height="64" alt="">
+<img class="c" src="/v1/example/card.svg?lang=${lang}&amp;size=spotify&amp;accent=violet" width="460" height="112" alt=""></div>
+</section>
+<div class="top" id="make"><h2>${t.make}</h2><p>${t.makeLead}</p></div>
 <section class="tool" aria-label="${t.previewAlt}">
 <form class="form" id="form">
 <div><label class="top" for="id">${t.idLabel}</label><input id="id" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="24" placeholder="123456789012345678" aria-describedby="help"><p class="help" id="help" aria-live="polite">${t.idHelp}</p></div>
 <fieldset><legend>${t.size}</legend><div class="set">${choices('size', Object.entries(t.sizes), 'card')}</div></fieldset>
 <fieldset><legend>${t.theme}</legend><div class="set">${choices('theme', THEMES.map((k) => [k, t.themes[k]]), 'dark')}</div></fieldset>
 <fieldset><legend>${t.accent}</legend><div class="set">${swatches}<label class="own"><input type="color" id="own" value="#ff8800">${t.custom}</label></div></fieldset>
+<fieldset><legend>${t.cardLang}</legend><div class="set">${choices('lang', [['fr', 'Français'], ['en', 'English']], lang)}</div></fieldset>
+<details><summary>${t.hide}</summary><div class="ticks">${Object.entries(t.hides).map(([k, v]) => `<label><input type="checkbox" name="hide" value="${k}">${v}</label>`).join('')}</div></details>
 </form>
 <div class="stage" id="stage">
-<span class="tag" id="tag">${t.example}</span>
+<div class="bar"><span class="tag" id="tag">${t.example}</span><div class="tabs" id="shows" role="group" aria-label="${t.showLabel}">${Object.entries(t.shows).map(([k, v]) => `<button type="button" data-show="${k}" aria-pressed="${k === 'game'}">${v}</button>`).join('')}</div></div>
 <div class="shot"><img id="shot" src="/v1/example/card.svg?lang=${lang}" width="460" height="128" alt="${t.previewAlt}"></div>
-<div class="code"><div class="tabs">${Object.entries(t.formats).map(([k, v]) => `<button type="button" data-format="${k}" aria-pressed="${k === 'html'}">${v}</button>`).join('')}</div>
+<div class="code"><div class="tabs" id="formats">${Object.entries(t.formats).map(([k, v]) => `<button type="button" data-format="${k}" aria-pressed="${k === 'html'}">${v}</button>`).join('')}</div>
 <div class="line"><code id="line" tabindex="0">${t.lineHelp}</code><button type="button" class="main" id="copy" disabled>${t.copy}</button></div></div>
 </div>
 </section>
@@ -215,17 +284,22 @@ footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; b
   var SIZES = { card: [460, 128], compact: [340, 64], spotify: [460, 112] };
   var own = false;
   var format = 'html';
+  var show = 'game';
+  // What each size can hide
+  var FITS = { card: ['activity', 'spotify', 'elapsed', 'art', 'custom', 'hint'], compact: ['activity', 'spotify', 'elapsed', 'custom'], spotify: ['elapsed', 'art', 'hint'] };
   var ws = null, beat = null, retry = null, followed = '';
 
   function pick(name) { var x = document.querySelector('input[name=' + name + ']:checked'); return x ? x.value : ''; }
   function id() { return $('id').value.replace(/\\s/g, ''); }
   function valid() { return /^\\d{17,20}$/.test(id()); }
   function query() {
-    var q = 'lang=' + D.lang;
+    var q = 'lang=' + pick('lang');
     if (pick('theme') !== 'dark') q += '&theme=' + pick('theme');
     var accent = own ? $('own').value.slice(1) : pick('accent');
     if (accent !== 'lime') q += '&accent=' + accent;
     if (pick('size') !== 'card') q += '&size=' + pick('size');
+    var hidden = [].filter.call(document.querySelectorAll('input[name=hide]:checked'), function (x) { return FITS[pick('size')].indexOf(x.value) >= 0; }).map(function (x) { return x.value; });
+    if (hidden.length) q += '&hide=' + hidden.join(',');
     return q;
   }
   function draw() {
@@ -236,7 +310,12 @@ footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; b
     var img = $('shot');
     img.width = size[0];
     img.height = size[1];
-    img.src = ok ? '/v1/users/' + id() + '/card.svg?' + q + '&t=' + Date.now() : '/v1/example/card.svg?' + q;
+    img.src = ok ? '/v1/users/' + id() + '/card.svg?' + q + '&t=' + Date.now() : '/v1/example/card.svg?' + q + '&show=' + show;
+    $('shows').hidden = ok;
+    document.querySelectorAll('input[name=hide]').forEach(function (x) { x.parentNode.hidden = FITS[pick('size')].indexOf(x.value) < 0; });
+    // The Spotify card only knows two situations
+    var two = pick('size') === 'spotify';
+    document.querySelectorAll('[data-show]').forEach(function (x) { x.hidden = two && (x.dataset.show === 'game' || x.dataset.show === 'custom'); x.setAttribute('aria-pressed', String(x.dataset.show === show)); });
     $('stage').className = 'stage' + (pick('theme') === 'light' ? ' light' : '');
     $('tag').textContent = ok ? t.real : t.example;
     $('tag').className = 'tag' + (ok ? ' live' : '');
@@ -317,7 +396,10 @@ footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; b
   $('form').addEventListener('submit', function (e) { e.preventDefault(); });
   $('form').addEventListener('change', function (e) {
     if (e.target.name === 'accent') own = false;
-    if (e.target.type === 'radio') draw();
+    if (e.target.name === 'size') {
+      if (e.target.value === 'spotify') show = show === 'quiet' ? 'quiet' : 'spotify';
+    }
+    if (e.target.type === 'radio' || e.target.name === 'hide') draw();
   });
   function mine() {
     own = true;
@@ -326,7 +408,15 @@ footer { display: flex; flex-wrap: wrap; gap: 10px 24px; padding: 24px 0 40px; b
     draw();
   }
   $('own').addEventListener('change', mine);
-  document.querySelector('.tabs').addEventListener('click', function (e) {
+  $('shows').addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    show = b.dataset.show;
+    draw();
+  });
+  // The main button goes straight to the field
+  document.querySelector('.big').addEventListener('click', function () { setTimeout(function () { $('id').focus({ preventScroll: true }); }, 500); });
+  $('formats').addEventListener('click', function (e) {
     var b = e.target.closest('button');
     if (!b) return;
     format = b.dataset.format;
