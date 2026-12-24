@@ -501,6 +501,48 @@ test('home page: for people only, in their language, locked down by its own CSP'
   assert.equal(homeLang(undefined, undefined), 'en');
 });
 
+test('home page: Discord only when it is set up', async () => {
+  const { createApp } = await import('../src/app.ts');
+  const page = async (clientId?: string) => {
+    const res = await createApp(new PresenceTracker(), clientId).request('/', { headers: { accept: 'text/html' } });
+    return { html: await res.text(), csp: res.headers.get('content-security-policy') ?? '' };
+  };
+  const off = await page();
+  assert.doesNotMatch(off.html, /id="discord"|discordReturn\(env/);
+  assert.doesNotMatch(off.csp, /discord\.com/);
+  const on = await page('123456789012345678');
+  assert.match(on.html, /id="discord"/);
+  assert.match(on.csp, /connect-src [^;]*https:\/\/discord\.com/);
+});
+
+test('coming back from Discord: only the answer asked for, once, and the address is cleaned', async () => {
+  const { DISCORD_RETURN } = await import('../src/home.ts');
+  const run = new Function(`return ${DISCORD_RETURN}`)();
+  const back = async (hash: string, asked: unknown, answer: unknown = { id: USER.id }, ok = true, lang = 'fr') => {
+    const log: string[] = [];
+    let stored: string | null = asked ? JSON.stringify(asked) : null;
+    const env = {
+      location: { hash, replace: (u: string) => log.push(`goto ${u}`) },
+      sessionStorage: { getItem: () => stored, removeItem: () => (stored = null) },
+      history: { replaceState: (_: unknown, __: string, u: string) => log.push(`clean ${u}`) },
+      fetch: async (url: string, o: { headers: { Authorization: string } }) => (log.push(`${url} ${o.headers.Authorization}`), { ok, json: async () => answer }),
+    };
+    run(env, lang, (id: string) => log.push(`id ${id}`), () => log.push('fail'));
+    await new Promise((r) => setTimeout(r, 5));
+    return log;
+  };
+  const me = 'https://discord.com/api/v10/users/@me Bearer tok';
+  const asked = { state: 'abc', lang: 'fr' };
+  assert.deepEqual(await back('', asked), [], 'an ordinary visit');
+  assert.deepEqual(await back('#access_token=tok&state=abc', asked), ['clean /?lang=fr', me, `id ${USER.id}`]);
+  assert.deepEqual(await back('#access_token=tok&state=other', asked), ['clean /?lang=fr', 'fail'], 'not the one asked for');
+  assert.deepEqual(await back('#access_token=tok&state=abc', null), ['clean /?lang=fr', 'fail'], 'nothing was asked');
+  assert.deepEqual(await back('#error=access_denied&state=abc', asked), ['clean /?lang=fr'], 'cancelled');
+  assert.deepEqual(await back('#access_token=tok&state=abc', asked, {}, false), ['clean /?lang=fr', me, 'fail']);
+  assert.deepEqual(await back('#access_token=tok&state=abc', asked, { id: '<b>' }), ['clean /?lang=fr', me, 'fail']);
+  assert.deepEqual(await back('#access_token=tok&state=abc', asked, undefined, true, 'en'), ['goto /?lang=fr#access_token=tok&state=abc'], 'back in the right language first');
+});
+
 test('overlay on a slow connection: a late answer is still shown, and never over a newer one', async () => {
   const vm = await import('node:vm');
   const { overlayPage } = await import('../src/overlay.ts');

@@ -34,5 +34,5 @@ tracker.ready = true;
 setInterval(next, 12_000);
 
 const port = Number(process.env.PORT ?? 3007);
-const server = serve({ fetch: createApp(tracker).fetch, port, hostname: '127.0.0.1' }, () => console.log(`http://localhost:${port}`));
+const server = serve({ fetch: createApp(tracker, process.env.PRESENCE_CLIENT_ID).fetch, port, hostname: '127.0.0.1' }, () => console.log(`http://localhost:${port}`));
 attachPresenceSocket(server as Server, tracker);
