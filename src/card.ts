@@ -7,7 +7,7 @@
 import { cardImageUrls, renderCard, renderNotTracked, type CardOptions, type Lang } from './card-render.js';
 import type { PresenceData } from './snapshot.js';
 
-export { escapeXml, elapsed, parseCardOptions } from './card-render.js';
+export { escapeXml, elapsed, isQuiet, parseCardOptions } from './card-render.js';
 export type { CardOptions } from './card-render.js';
 
 const defaults = (lang: Lang): CardOptions => ({ lang, theme: 'dark', accent: 'lime', size: 'card', hide: new Set() });
@@ -85,6 +85,6 @@ export async function presenceCard(p: PresenceData, o: Lang | CardOptions, now =
   return renderCard(p, opts, { avatar, art }, now);
 }
 
-export function notTrackedCard(o: Lang | CardOptions): string {
-  return renderNotTracked(options(o));
+export function notTrackedCard(o: Lang | CardOptions, starting = false): string {
+  return renderNotTracked(options(o), starting);
 }

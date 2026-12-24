@@ -161,6 +161,29 @@ export function buildPresence(user: UserInput, presence: PresenceInput | null, n
   };
 }
 
+/**
+ * One presence from what each server shows of the same person, the latest first. The latest is right about the status;
+ * a custom status or activities it doesn't have are taken from another server where the person shares them.
+ */
+export function mergePresences(latestFirst: PresenceData[]): PresenceData {
+  const [latest, ...others] = latestFirst;
+  if (!latest) throw new Error('No presence to merge');
+  // Offline (or invisible) hides everything: the other servers are about to say the same
+  if (latest.discord_status === 'offline') return latest;
+  const isCustom = (a: Activity) => a.type === ACTIVITY_CUSTOM;
+  const shown = (p: PresenceData) => p.discord_status !== 'offline';
+  const customFrom = latest.custom_status ? latest : (others.find((p) => shown(p) && p.custom_status) ?? latest);
+  const doingFrom = latest.activities.some((a) => !isCustom(a)) ? latest : (others.find((p) => shown(p) && p.activities.some((a) => !isCustom(a))) ?? latest);
+  if (customFrom === latest && doingFrom === latest) return latest;
+  return {
+    ...latest,
+    listening_to_spotify: doingFrom.listening_to_spotify,
+    spotify: doingFrom.spotify,
+    custom_status: customFrom.custom_status,
+    activities: [...customFrom.activities.filter(isCustom), ...doingFrom.activities.filter((a) => !isCustom(a))],
+  };
+}
+
 /** True when two snapshots show the same thing (ignores the update time) */
 export function samePresence(a: PresenceData, b: PresenceData): boolean {
   const strip = (p: PresenceData) => JSON.stringify({ ...p, updated_at: 0 });

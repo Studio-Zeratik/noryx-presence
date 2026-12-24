@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="460" height="128" viewBox="0 0 460 128" role="img">
+  <defs>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#C6F432" stop-opacity=".6"/>
+      <stop offset=".55" stop-color="#C6F432" stop-opacity=".1"/>
+      <stop offset="1" stop-color="#FF6B4A" stop-opacity=".45"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="64" cy="64" r="153.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#C6F432" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#C6F432" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#FFFFFF" fill-opacity="0"/></pattern>
+  </defs>
+  <rect width="460" height="128" rx="22" fill="#0A0A0A" fill-opacity="0.6"/>
+  
+  <rect width="460" height="128" rx="22" fill="url(#glow)"/>
+  <rect x=".75" y=".75" width="458.5" height="126.5" rx="21.25" fill="none" stroke="url(#edge)" stroke-width="1.5"/>
+  <g>
+  <clipPath id="av"><circle cx="62" cy="64" r="33"/></clipPath>
+  <circle cx="62" cy="64" r="39" fill="none" stroke="#C6F432" stroke-opacity=".25" stroke-width="2"/>
+  <circle cx="62" cy="64" r="39" fill="none" stroke="#C6F432" stroke-width="2.5" stroke-dasharray="178.9 66.2" stroke-linecap="round" transform="rotate(-90 62 64)"/>
+  <image href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiM2RTlCRkYiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM2RDNGRDYiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIGZpbGw9InVybCgjZykiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjI1IiByPSIxMSIgZmlsbD0iI2ZmZiIgZmlsbC1vcGFjaXR5PSIuOTIiLz48cGF0aCBkPSJNMTAgNjBjMi0xNCAxMS0yMCAyMi0yMHMyMCA2IDIyIDIweiIgZmlsbD0iI2ZmZiIgZmlsbC1vcGFjaXR5PSIuOTIiLz48L3N2Zz4=" x="29" y="31" width="66" height="66" clip-path="url(#av)" preserveAspectRatio="xMidYMid slice"/>
+  <circle cx="87.74000000000001" cy="89.74000000000001" r="10.100000000000001" fill="#0A0A0A"/>
+  <circle cx="87.74000000000001" cy="89.74000000000001" r="6.6000000000000005" fill="#C6F432"/>
+  <text x="118" y="42" font-family="Poppins, 'Segoe UI', Inter, system-ui, sans-serif" font-size="19" font-weight="800" fill="#F5F5F2">YourName</text>
+  <rect x="118" y="50" width="60" height="18" rx="9" fill="#C6F432" fill-opacity=".14"/>
+  <circle cx="128" cy="59" r="3" fill="#C6F432"/>
+  <text x="136" y="63" font-family="Poppins, 'Segoe UI', Inter, system-ui, sans-serif" font-size="10.5" font-weight="700" fill="#C6F432">Online</text>
+  <text x="118" y="86" font-family="Poppins, 'Segoe UI', Inter, system-ui, sans-serif" font-size="9.5" font-weight="700" letter-spacing="1" fill="#C6F432">LISTENING ON SPOTIFY</text>
+  <text x="118" y="104" font-family="Poppins, 'Segoe UI', Inter, system-ui, sans-serif" font-size="13" fill="#D0D0CA"><tspan font-weight="700" fill="#F5F5F2">Song title</tspan><tspan>&#160;· Artist</tspan></text>
+  <rect x="118" y="114" width="236" height="3" rx="1.5" fill="#FFFFFF" fill-opacity=".1"/>
+  <rect x="118" y="114" width="92.10" height="3" rx="1.5" fill="#C6F432"><animate attributeName="width" from="92.10" to="236" dur="125.00s" fill="freeze"/></rect>
+  <clipPath id="art"><rect x="372" y="38" width="64" height="64" rx="14"/></clipPath>
+  <image href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNGRjZCNEEiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiM2RDNGRDYiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIGZpbGw9InVybCgjZykiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjMyIiByPSIxNSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utb3BhY2l0eT0iLjgiIHN0cm9rZS13aWR0aD0iMyIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzIiIHI9IjQiIGZpbGw9IiNmZmYiLz48L3N2Zz4=" x="372" y="38" width="64" height="64" clip-path="url(#art)" preserveAspectRatio="xMidYMid slice"/>
+  <rect x="372.5" y="38.5" width="63" height="63" rx="13.5" fill="none" stroke="#FFFFFF" stroke-opacity=".1"/>
+  <text x="438" y="24" text-anchor="end" font-family="Poppins, 'Segoe UI', Inter, system-ui, sans-serif" font-size="11" font-weight="800" letter-spacing=".2"><tspan fill="#F5F5F2">noryx</tspan><tspan fill="#C6F432">bot</tspan></text>
+  </g>
+</svg>

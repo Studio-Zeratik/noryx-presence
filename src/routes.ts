@@ -1,10 +1,11 @@
 /**
  * Public presence API (no sign-in). Same paths and shape as Lanyard:
  *
- *   GET /v1/users/:id            { success: true, data } or 404 user_not_monitored
+ *   GET /v1/users/:id            { success: true, data }, 404 user_not_monitored, or 503 starting (just restarted)
  *   GET /v1/users/:id/card.svg   Embeddable card (?lang=fr|en, see parseCardOptions for every option)
  *   GET /v1/users/:id/card.png   The same card as a PNG image, for places that refuse SVG
  *   GET /v1/users/:id/overlay    Live overlay for OBS and other streaming software (transparent background)
+ *   GET /v1/example/card.svg     The card of a made-up person, to see the options (?show=game|spotify|custom|quiet)
  *   GET /v1/widgets/socials      Animated social banner for streams, set up in the address (see widgets/socials.ts)
  *   GET /v1/fonts/:file          The font the overlays use (Poppins, OFL)
  *   WS  /socket                  Live updates (see socket.ts)
@@ -14,7 +15,9 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { rateLimit } from './rate-limit.js';
-import { notTrackedCard, parseCardOptions, presenceCard, type CardOptions } from './card.js';
+import { isQuiet, notTrackedCard, parseCardOptions, presenceCard, type CardOptions } from './card.js';
+import { renderCard } from './card-render.js';
+import { EXAMPLES, examplePresence, type Example } from './example.js';
 import { overlayPage } from './overlay.js';
 import { svgToPng } from './png.js';
 import { readFile } from 'node:fs/promises';
@@ -30,10 +33,22 @@ export const NOT_MONITORED = {
   success: false,
   error: { code: 'user_not_monitored', message: 'This user is not tracked by NoryxBot Presence. Join the NoryxBot or Studio Zératik Discord server to turn it on.' },
 } as const;
+export const STARTING = {
+  success: false,
+  error: { code: 'starting', message: 'NoryxBot Presence has just restarted and is still reading who it tracks. Try again in a few seconds.' },
+} as const;
+
+/** The live socket's address for a page's CSP: 'self' covers it in current browsers, it is spelled out for the older ones OBS may embed */
+export function socketSources(c: { req: { header(name: string): string | undefined; url: string } }): string {
+  const host = (c.req.header('host') ?? new URL(c.req.url).host).toLowerCase();
+  return /^[a-z0-9.-]+(:[0-9]+)?$/.test(host) ? ` wss://${host} ws://${host}` : '';
+}
+
+const CARD_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
 export function presenceRoutes(tracker: PresenceTracker) {
   const app = new Hono();
-  app.use('*', cors({ origin: '*', allowMethods: ['GET'], maxAge: 86_400 }));
+  app.use('*', cors({ origin: '*', allowMethods: ['GET'], exposeHeaders: ['X-Presence'], maxAge: 86_400 }));
   app.use('*', rateLimit(180));
   app.use('*', async (c, next) => {
     await next();
@@ -42,7 +57,7 @@ export function presenceRoutes(tracker: PresenceTracker) {
   });
 
   app.get('/', (c) =>
-    c.json({ name: 'NoryxBot Presence', by: 'Studio Zératik', tracked: tracker.size, docs: 'https://noryxbot.com/presence/', source: 'https://github.com/Studio-Zeratik/noryx-presence', licence: 'AGPL-3.0', endpoints: ['/v1/users/:id', '/v1/users/:id/card.svg', '/v1/users/:id/card.png', '/v1/users/:id/overlay', '/v1/widgets/socials', '/v1/fonts/:file', '/socket'] }),
+    c.json({ name: 'NoryxBot Presence', by: 'Studio Zératik', tracked: tracker.size, docs: 'https://noryxbot.com/presence/', source: 'https://github.com/Studio-Zeratik/noryx-presence', licence: 'AGPL-3.0', endpoints: ['/v1/users/:id', '/v1/users/:id/card.svg', '/v1/users/:id/card.png', '/v1/users/:id/overlay', '/v1/example/card.svg', '/v1/widgets/socials', '/v1/fonts/:file', '/socket'] }),
   );
 
   app.get('/users/:id', (c) => {
@@ -50,45 +65,62 @@ export function presenceRoutes(tracker: PresenceTracker) {
     if (!SNOWFLAKE.test(id)) return c.json({ success: false, error: { code: 'invalid_id', message: 'Not a Discord user ID' } }, 400);
     const data = tracker.get(id);
     c.header('Cache-Control', 'no-store');
-    return data ? c.json({ success: true, data }) : c.json(NOT_MONITORED, 404);
+    if (data) return c.json({ success: true, data });
+    if (tracker.ready) return c.json(NOT_MONITORED, 404);
+    c.header('Retry-After', '5');
+    return c.json(STARTING, 503);
   });
 
-  /** The card for an id (or the "not tracked" card), as SVG text */
-  const cardFor = async (id: string, opts: CardOptions): Promise<{ svg: string; found: boolean; cache: string; key: string }> => {
+  /**
+   * The card for an id, as SVG text. `state` goes in the X-Presence header: active (something is going on), quiet (only
+   * the status), not_tracked, or starting. A card is always an answer (200), even to say "not tracked": GitHub, forums
+   * and chat apps replace any other answer with a broken image, and the explanation would never be read.
+   */
+  const cardFor = async (id: string, opts: CardOptions): Promise<{ svg: string; state: string; cache: string; key: string }> => {
     const data = SNOWFLAKE.test(id) ? tracker.get(id) : null;
+    const state = data ? (isQuiet(data, opts) ? 'quiet' : 'active') : tracker.ready ? 'not_tracked' : 'starting';
     // A card with a song on it counts the seconds from the moment it was drawn: a copy kept 30 seconds would run late
-    const cache = `public, max-age=${data?.spotify?.timestamps?.end ? 5 : 30}`;
+    const cache = state === 'starting' ? 'no-store' : `public, max-age=${data?.spotify?.timestamps?.end ? 5 : 30}`;
     // What the picture shows: the same person, options and state give the same picture
-    const key = [data ? id : 'none', data?.updated_at ?? 0, opts.lang, opts.theme, opts.accent, opts.size, [...opts.hide].sort().join(',')].join('|');
-    return data ? { svg: await presenceCard(data, opts), found: true, cache, key } : { svg: notTrackedCard(opts), found: false, cache, key };
+    const key = [data ? id : state, data?.updated_at ?? 0, opts.lang, opts.theme, opts.accent, opts.size, [...opts.hide].sort().join(',')].join('|');
+    return { svg: data ? await presenceCard(data, opts) : notTrackedCard(opts, state === 'starting'), state, cache, key };
   };
-  // Options: ?lang=en|fr&theme=dark|light&accent=lime|coral|blue|violet|pink|cyan&size=card|compact|spotify&hide=activity,spotify,elapsed,art,custom
+  // Options: ?lang=en|fr&theme=dark|light|midnight|glass|clear&accent=lime|coral|blue|violet|pink|cyan|rrggbb&size=card|compact|spotify&hide=activity,spotify,elapsed,art,custom,hint
   const optionsOf = (c: { req: { query(name: string): string | undefined } }) => parseCardOptions({ get: (name) => c.req.query(name) });
 
   app.get('/users/:id/card.svg', async (c) => {
-    const { svg, found, cache } = await cardFor(c.req.param('id'), optionsOf(c));
+    const { svg, state, cache } = await cardFor(c.req.param('id'), optionsOf(c));
     c.header('Content-Type', 'image/svg+xml; charset=utf-8');
     c.header('Cache-Control', cache);
-    c.header('Content-Security-Policy', "default-src 'none'; img-src data:; style-src 'unsafe-inline'");
-    return c.body(svg, found ? 200 : 404);
+    c.header('Content-Security-Policy', CARD_CSP);
+    c.header('X-Presence', state);
+    return c.body(svg);
   });
 
   app.get('/users/:id/card.png', async (c) => {
-    const { svg, found, cache, key } = await cardFor(c.req.param('id'), { ...optionsOf(c), still: true });
+    const { svg, state, cache, key } = await cardFor(c.req.param('id'), { ...optionsOf(c), still: true });
     c.header('Content-Type', 'image/png');
     c.header('Cache-Control', cache);
-    return c.body(new Uint8Array(svgToPng(svg, 2, key)), found ? 200 : 404);
+    c.header('X-Presence', state);
+    return c.body(new Uint8Array(svgToPng(svg, 2, key)));
+  });
+
+  app.get('/example/card.svg', (c) => {
+    const opts = optionsOf(c);
+    const asked = c.req.query('show') as Example;
+    const { presence, images } = examplePresence(EXAMPLES.includes(asked) ? asked : opts.size === 'spotify' ? 'spotify' : 'game', opts.lang);
+    c.header('Content-Type', 'image/svg+xml; charset=utf-8');
+    c.header('Cache-Control', 'public, max-age=60');
+    c.header('Content-Security-Policy', CARD_CSP);
+    return c.body(renderCard(presence, opts, { avatar: images.avatar, art: opts.hide.has('art') ? null : images.art }));
   });
 
   app.get('/users/:id/overlay', (c) => {
     const id = c.req.param('id');
     if (!SNOWFLAKE.test(id)) return c.text('Not a Discord user ID', 400);
-    const { html, nonce } = overlayPage(optionsOf(c), id);
-    // 'self' covers the live socket in current browsers; the address is spelled out for the older ones OBS may embed
-    const host = (c.req.header('host') ?? new URL(c.req.url).host).toLowerCase();
-    const socket = /^[a-z0-9.-]+(:[0-9]+)?$/.test(host) ? ` wss://${host} ws://${host}` : '';
+    const { html, nonce } = overlayPage(optionsOf(c), id, c.req.query('autohide') === '1');
     c.header('Cache-Control', 'no-store');
-    c.header('Content-Security-Policy', `default-src 'none'; img-src 'self'; connect-src 'self'${socket}; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'`);
+    c.header('Content-Security-Policy', `default-src 'none'; img-src data:; font-src 'self'; connect-src 'self'${socketSources(c)}; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'`);
     return c.html(html);
   });
 
