@@ -184,6 +184,22 @@ export function mergePresences(latestFirst: PresenceData[]): PresenceData {
   };
 }
 
+/**
+ * The same presence without what the person chose to hide. It is taken out of the data itself, so nothing that reads it
+ * (API, socket, cards, overlays) can show it. Music: Spotify and any other "Listening to". Games: every other activity.
+ */
+export function withoutHidden(p: PresenceData, hidden: { games: boolean; music: boolean; status: boolean }): PresenceData {
+  if (!hidden.games && !hidden.music && !hidden.status) return p;
+  const shown = (a: Activity) => !(a.type === ACTIVITY_CUSTOM ? hidden.status : a.type === ACTIVITY_LISTENING ? hidden.music : hidden.games);
+  return {
+    ...p,
+    listening_to_spotify: hidden.music ? false : p.listening_to_spotify,
+    spotify: hidden.music ? null : p.spotify,
+    custom_status: hidden.status ? null : p.custom_status,
+    activities: p.activities.filter(shown),
+  };
+}
+
 /** True when two snapshots show the same thing (ignores the update time) */
 export function samePresence(a: PresenceData, b: PresenceData): boolean {
   const strip = (p: PresenceData) => JSON.stringify({ ...p, updated_at: 0 });

@@ -20,9 +20,9 @@ export const OVERLAY_FALLBACK_MS = 5_000;
 /** An answer that takes longer than this is given up, and asked again */
 export const OVERLAY_TIMEOUT_MS = 20_000;
 
-export function overlayPage(o: CardOptions, id: string, autohide = false, heartbeatMs = 30_000): { html: string; nonce: string } {
+export function overlayPage(o: CardOptions, id: string, autohide = false, heartbeatMs = 30_000, query = cardQuery(o)): { html: string; nonce: string } {
   const nonce = randomBytes(16).toString('base64');
-  const src = `card.svg?${cardQuery(o)}`;
+  const src = `card.svg?${query}`;
   const html = `<!doctype html>
 <html lang="${o.lang}">
 <head>
