@@ -3,15 +3,20 @@
  *   100000000000000001  plays, listens, stops… (changes every 12 seconds)
  *   100000000000000002  online, with nothing visible (private profile)
  *   100000000000000003  offline
+ * With PRESENCE_LINK_SECRET and PRESENCE_LINK_URL, it also follows the choices kept by a NoryxBot running here.
  */
 import type { Server } from 'node:http';
 import { serve } from '@hono/node-server';
 import { createApp } from '../src/app.js';
+import { followChoices } from '../src/choices.js';
+import { config } from '../src/config.js';
 import { buildPresence, type ActivityInput } from '../src/snapshot.js';
 import { attachPresenceSocket } from '../src/socket.js';
 import { PresenceTracker } from '../src/tracker.js';
 
 const tracker = new PresenceTracker();
+const link = config.choices();
+if (link) followChoices(link, tracker);
 const show = (n: number, status: string, activities: ActivityInput[] = []) => {
   const id = `10000000000000000${n}`;
   tracker.join(id, 'demo', buildPresence({ id, username: `demo${n}`, globalName: `Demo ${n}`, avatar: null, bot: false }, { status, activities, clientStatus: { desktop: status } }));

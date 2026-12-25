@@ -6,6 +6,7 @@ import type { Server } from 'node:http';
 import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 import { startPresenceBot } from './bot.js';
+import { followChoices } from './choices.js';
 import { config, ConfigError } from './config.js';
 import { logger } from './logger.js';
 import { attachPresenceSocket } from './socket.js';
@@ -17,7 +18,10 @@ async function main() {
   log.info('Starting NoryxBot Presence');
   const cfg = config.presence();
   const port = config.port();
+  const link = config.choices();
   const tracker = new PresenceTracker();
+  // Before anything can be shown: what people chose to hide is known first
+  const choices = link ? followChoices(link, tracker) : null;
 
   const app = createApp(tracker, config.clientId());
   const server = serve({ fetch: app.fetch, port, hostname: config.host() }, (info) => log.info(`API on http://localhost:${info.port}/v1 and ws://localhost:${info.port}/socket`));
@@ -29,6 +33,7 @@ async function main() {
     if (stopping) return;
     stopping = true;
     log.info(`Stopping (${signal})`);
+    choices?.stop();
     socket.close();
     server.close();
     await bot.destroy();
