@@ -31,7 +31,8 @@ test('snapshot follows the Lanyard shape', () => {
   assert.match(p.discord_user.avatar_url, /^https:\/\/cdn\.discordapp\.com\/embed\/avatars\/\d\.png$/);
   assert.equal(p.active_on_discord_desktop, true);
   assert.equal(p.listening_to_spotify, true);
-  assert.deepEqual(p.spotify, { track_id: 'track123', song: 'Song', artist: 'Artist A; Artist B', album: 'Album', album_art_url: 'https://i.scdn.co/image/ab67', timestamps: { start: 1, end: 2 } });
+  assert.deepEqual(p.spotify, { track_id: 'track123',
+    track_url: null, song: 'Song', artist: 'Artist A; Artist B', album: 'Album', album_art_url: 'https://i.scdn.co/image/ab67', timestamps: { start: 1, end: 2 } });
   assert.equal(p.custom_status?.text, 'En live ce soir');
   assert.equal(p.activities.length, 2);
 });
@@ -586,4 +587,57 @@ test('overlay on a slow connection: a late answer is still shown, and never over
   asked[1]!('old');
   await settle();
   assert.deepEqual(shown, ['first', 'newest']);
+});
+
+test('long titles use all the room there is, and never more', async () => {
+  const { fit, textWidth, renderCard } = await import('../src/card-render.ts');
+  const { parseCardOptions } = await import('../src/card.ts');
+  assert.equal(fit('Souldia · Ad Vitam Aeternam (Pour toujours)', 324, 12), 'Souldia · Ad Vitam Aeternam (Pour toujours)', 'it was cut although it fits');
+  for (const text of ['W'.repeat(80), 'i'.repeat(200), 'é'.repeat(80), '日本語'.repeat(30), '😀'.repeat(40)]) {
+    const cut = fit(text, 324, 16, 'bold');
+    assert.ok(cut.endsWith('…') && !cut.includes('\uFFFD') && textWidth(cut, 16, 'bold') <= 324, cut);
+    assert.ok(textWidth(cut, 16, 'bold') > 290, 'the room is used');
+  }
+  assert.equal(textWidth('é', 100), textWidth('e', 100));
+  const p = (song: string) => ({ discord_user: { display_name: 'T', avatar_url: '' }, discord_status: 'online' as const, custom_status: null, activities: [], spotify: { song, artist: 'A; B', album: null, album_art_url: null, timestamps: null } });
+  const draw = (song: string, q: string) => renderCard(p(song), parseCardOptions(new URLSearchParams(q)), { avatar: null, art: null });
+  assert.match(draw('Short', 'size=spotify'), /font-size="16" font-weight="800"[^>]*>Short</);
+  assert.match(draw('Bohemian Rhapsody - Remastered 2011 Version', 'size=spotify'), /font-size="1[345]" font-weight="800"[^>]*>Bohemian Rhapsody - Remastered 2011 Version</);
+  assert.match(draw('Short', 'size=card'), />Short<\/tspan><tspan>&#160;· A, B</);
+});
+
+test('the song has a link to its page, except a file played from the computer', () => {
+  const link = (syncId?: string) => buildPresence(USER, { status: 'online', activities: [{ name: 'Spotify', type: 2, details: 'S', state: 'A', syncId }] }).spotify!.track_url;
+  assert.equal(link('5wd8lk4IpsqJomwYuzpCCy'), 'https://open.spotify.com/track/5wd8lk4IpsqJomwYuzpCCy');
+  assert.equal(link(), null);
+  assert.equal(link('../evil'), null);
+});
+
+test('a slow cover never holds the overlay back; an image waits for it; the lighter cover is the one fetched', async () => {
+  const real = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    asked.push(String(url));
+    if (String(url).startsWith('https://i.scdn.co/')) await new Promise((r) => setTimeout(r, 1_100));
+    return new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/png' } });
+  }) as typeof fetch;
+  try {
+    const t = new PresenceTracker();
+    t.join(USER.id, NORYX, buildPresence(USER, { status: 'online', activities: [{ name: 'Spotify', type: 2, details: 'Slow', state: 'A', assets: { largeImage: 'spotify:ab67616d0000b273slowslow' }, timestamps: { start: Date.now() - 1000, end: Date.now() + 60_000 } }] }));
+    const app = presenceRoutes(t);
+    const began = Date.now();
+    const [first, image] = await Promise.all([app.request(`/users/${USER.id}/card.svg?size=spotify&patient=0`).then((r) => ({ r, ms: Date.now() - began })), app.request(`/users/${USER.id}/card.svg?size=spotify`)]);
+    assert.ok(first.ms < 1_050, `${first.ms} ms`);
+    assert.equal(first.r.headers.get('x-picture'), 'late');
+    assert.equal(first.r.headers.get('cache-control'), 'no-store');
+    assert.match(await first.r.text(), />Slow</);
+    assert.equal(image.headers.get('x-picture'), null);
+    assert.match(await image.text(), /<image /);
+    const again = await app.request(`/users/${USER.id}/card.svg?size=spotify&patient=0`);
+    assert.equal(again.headers.get('x-picture'), null);
+    assert.match(await again.text(), /<image /);
+    assert.deepEqual(asked.filter((u) => u.includes('scdn')), ['https://i.scdn.co/image/ab67616d00001e02slowslow'], 'fetched once, in 300 px');
+  } finally {
+    globalThis.fetch = real;
+  }
 });

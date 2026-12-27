@@ -51,6 +51,8 @@ export interface Activity {
 
 export interface Spotify {
   track_id: string | null;
+  /** Not in Lanyard: the song's page on Spotify (null for a file played from the computer) */
+  track_url: string | null;
   song: string;
   artist: string;
   album: string | null;
@@ -148,6 +150,7 @@ export function buildPresence(user: UserInput, presence: PresenceInput | null, n
     spotify: spotifyRaw
       ? {
           track_id: spotifyRaw.syncId ?? null,
+          track_url: /^[A-Za-z0-9]{22}$/.test(spotifyRaw.syncId ?? '') ? `https://open.spotify.com/track/${spotifyRaw.syncId}` : null,
           song: spotifyRaw.details ?? '',
           artist: spotifyRaw.state ?? '',
           album: spotifyRaw.assets?.largeText ?? null,

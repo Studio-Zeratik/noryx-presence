@@ -3,7 +3,7 @@
  * card. Add it as a "Browser source"; the card fills the source's width.
  *
  * - The page listens to the live socket: the card is redrawn the moment the presence changes (a new song, a pause, a
- *   game that starts). Between two changes the card moves by itself (the song's time and bar). A slow refresh stays as
+ *   game that starts), without waiting for a slow cover: it joins the card when it is there. Between two changes the card moves by itself (the song's time and bar). A slow refresh stays as
  *   a safety net, and takes over when the socket cannot connect.
  * - A change fades in; a plain refresh of the same thing is swapped without any effect.
  * - ?autohide=1: the card steps aside while there is nothing to show, and comes back by itself.
@@ -61,8 +61,14 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
   var drawn = 0;
   var waiting = 0;
   var shown = 0;
+  var retries = 0;
+  var look = '';
 
   function swap(text, fade) {
+    // Discord sometimes says the same song again: without the parts that count, nothing changed, and nothing fades
+    var seen = look;
+    look = text.replace(/<g class="clock"[^]*?<\\/g>|<rect class="bar"[^]*?<\\/rect>/g, '');
+    if (look === seen) fade = false;
     // Each card gets its own names for its gradients and masks: two cards share the page during the fade
     var mine = 'c' + (++shown) + '-';
     var doc = new DOMParser().parseFromString(text.replace(/( id="|url\\(#)/g, '$1' + mine), 'image/svg+xml');
@@ -85,7 +91,7 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
     var limit = setTimeout(function () { if (stop) stop.abort(); }, ${OVERLAY_TIMEOUT_MS});
     last = Date.now();
     waiting++;
-    fetch(base + '&t=' + last, { cache: 'no-store', signal: stop ? stop.signal : undefined }).then(function (r) {
+    fetch(base + '&patient=0&t=' + last, { cache: 'no-store', signal: stop ? stop.signal : undefined }).then(function (r) {
       var state = r.headers.get('x-presence');
       // An error or a restart: what is on screen stays there
       if (!r.ok || !state || state === 'starting') return null;
@@ -97,6 +103,9 @@ html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
         // On its way out, the card keeps showing what it showed
         if (visible) swap(text, changed && box.classList.contains('on'));
         box.classList.toggle('on', visible);
+        // The cover was slow: the song is already on screen, and its picture joins it as soon as it is there
+        if (r.headers.get('x-picture') !== 'late') retries = 0;
+        else if (visible && retries++ < 8) setTimeout(function () { if (mine === round) draw(true); }, 800);
       });
     }).catch(function () {}).then(function () { clearTimeout(limit); waiting--; });
   }

@@ -166,7 +166,7 @@ GET https://presence.noryxbot.com/v1/users/YOUR_DISCORD_ID
     "custom_status": { "text": "…", "emoji": { "name": "…" } },
     "activities": [ … ],
     "listening_to_spotify": true,
-    "spotify": { "song": "…", "artist": "…", "album": "…", "album_art_url": "https://…", "timestamps": { … } },
+    "spotify": { "track_url": "https://open.spotify.com/track/…", "song": "…", "artist": "…", "album": "…", "album_art_url": "https://…", "timestamps": { … } },
     "active_on_discord_desktop": true,
     "active_on_discord_mobile": false,
     "active_on_discord_web": false,
