@@ -32,6 +32,9 @@ export function activityLine(p: PresenceData, lang: Lang): string {
 }
 
 const IMAGE_HOSTS = ['https://cdn.discordapp.com/', 'https://media.discordapp.net/', 'https://i.scdn.co/'];
+/** A Spotify cover in 640 px → the same in 300 px: plenty for the card, and about four times lighter to send */
+export const lighterCover = (url: string) => url.replace(/^(https:\/\/i\.scdn\.co\/image\/ab67616d0000)b273/, '$11e02');
+
 const imageCache = new Map<string, { data: string; at: number }>();
 /** The pictures kept never take more than this, however many there are */
 const IMAGE_CACHE_BYTES = 64_000_000;
@@ -57,11 +60,23 @@ function keepImage(url: string, data: string) {
   imageBytes += data.length;
 }
 
+/** Images on their way: asked twice at once, an image is fetched once */
+const onTheirWay = new Map<string, Promise<string | null>>();
+
 /** An image as a data URI (cached 10 minutes). Only Discord's and Spotify's CDNs are ever fetched. */
 export async function imageData(url: string | null | undefined): Promise<string | null> {
   if (!url || !IMAGE_HOSTS.some((h) => url.startsWith(h))) return null;
   const hit = imageCache.get(url);
   if (hit && Date.now() - hit.at < IMAGE_CACHE_MS) return hit.data;
+  let job = onTheirWay.get(url);
+  if (!job) {
+    job = fetchImage(url).finally(() => onTheirWay.delete(url));
+    onTheirWay.set(url, job);
+  }
+  return job;
+}
+
+async function fetchImage(url: string): Promise<string | null> {
   try {
     const src = url.startsWith('https://cdn.discordapp.com/avatars/') ? url.replace(/\.gif\?/, '.png?').replace(/size=\d+/, 'size=128') : url;
     const res = await fetch(src, { signal: AbortSignal.timeout(5_000) });
@@ -78,11 +93,29 @@ export async function imageData(url: string | null | undefined): Promise<string 
   }
 }
 
-export async function presenceCard(p: PresenceData, o: Lang | CardOptions, now = Date.now()): Promise<string> {
+/**
+ * The card, and whether a picture is still on its way. With `patience` (ms), a slow picture doesn't hold the card back:
+ * it is drawn without it, for a reader that asks again (the overlay).
+ */
+export async function presenceCardWithin(p: PresenceData, o: Lang | CardOptions, patience?: number, clock: () => number = Date.now): Promise<{ svg: string; late: boolean }> {
   const opts = options(o);
   const urls = cardImageUrls(p, opts);
-  const [avatar, art] = await Promise.all([imageData(urls.avatar), imageData(urls.art)]);
-  return renderCard(p, opts, { avatar, art }, now);
+  let late = false;
+  let timer: NodeJS.Timeout | undefined;
+  const limit = patience === undefined ? null : new Promise<void>((resolve) => { timer = setTimeout(resolve, patience); });
+  const get = async (url: string | null) => {
+    const image = imageData(url);
+    if (!limit) return image;
+    return Promise.race([image, limit.then(() => { late = true; return null; })]);
+  };
+  const [avatar, art] = await Promise.all([get(urls.avatar), get(urls.art && lighterCover(urls.art))]);
+  clearTimeout(timer);
+  // Drawn at the time it leaves, not at the time it was asked: the song's clock is right even after a slow picture
+  return { svg: renderCard(p, opts, { avatar, art }, clock()), late };
+}
+
+export async function presenceCard(p: PresenceData, o: Lang | CardOptions, now?: number): Promise<string> {
+  return (await presenceCardWithin(p, o, undefined, now === undefined ? Date.now : () => now)).svg;
 }
 
 export function notTrackedCard(o: Lang | CardOptions, starting = false): string {

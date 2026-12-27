@@ -15,7 +15,7 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { rateLimit } from './rate-limit.js';
-import { isQuiet, notTrackedCard, parseCardOptions, presenceCard, type CardOptions } from './card.js';
+import { isQuiet, notTrackedCard, parseCardOptions, presenceCardWithin, type CardOptions } from './card.js';
 import { renderCard } from './card-render.js';
 import { EXAMPLES, examplePresence, type Example } from './example.js';
 import { overlayPage } from './overlay.js';
@@ -44,6 +44,8 @@ export function socketSources(c: { req: { header(name: string): string | undefin
   return /^[a-z0-9.-]+(:[0-9]+)?$/.test(host) ? ` wss://${host} ws://${host}` : '';
 }
 
+/** How long a slow picture may hold back the card of a reader that asks again (the overlay) */
+const PICTURE_PATIENCE_MS = 700;
 const CARD_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
 export function presenceRoutes(tracker: PresenceTracker) {
@@ -76,14 +78,15 @@ export function presenceRoutes(tracker: PresenceTracker) {
    * the status), not_tracked, or starting. A card is always an answer (200), even to say "not tracked": GitHub, forums
    * and chat apps replace any other answer with a broken image, and the explanation would never be read.
    */
-  const cardFor = async (id: string, opts: CardOptions): Promise<{ svg: string; state: string; cache: string; key: string }> => {
+  const cardFor = async (id: string, opts: CardOptions, patience?: number): Promise<{ svg: string; state: string; cache: string; key: string; late: boolean }> => {
     const data = SNOWFLAKE.test(id) ? tracker.get(id) : null;
     const state = data ? (isQuiet(data, opts) ? 'quiet' : 'active') : tracker.ready ? 'not_tracked' : 'starting';
     // A card with a song on it counts the seconds from the moment it was drawn: a copy kept 30 seconds would run late
     const cache = state === 'starting' ? 'no-store' : `public, max-age=${data?.spotify?.timestamps?.end ? 5 : 30}`;
     // What the picture shows: the same person, options and state give the same picture
     const key = [data ? id : state, data?.updated_at ?? 0, opts.lang, opts.theme, opts.accent, opts.size, [...opts.hide].sort().join(',')].join('|');
-    return { svg: data ? await presenceCard(data, opts) : notTrackedCard(opts, state === 'starting'), state, cache, key };
+    const { svg, late } = data ? await presenceCardWithin(data, opts, patience) : { svg: notTrackedCard(opts, state === 'starting'), late: false };
+    return { svg, state, cache: late ? 'no-store' : cache, key, late };
   };
   // Options: ?lang=en|fr&theme=dark|light|midnight|glass|clear&accent=lime|coral|blue|violet|pink|cyan|rrggbb&size=card|compact|spotify&hide=activity,spotify,elapsed,art,custom,hint&style=panel
   type Asked = { req: { query(name: string): string | undefined } };
@@ -105,7 +108,9 @@ export function presenceRoutes(tracker: PresenceTracker) {
   const panelQuery = (c: Asked) => new URLSearchParams(PANEL_QUERY.flatMap((k) => (c.req.query(k) === undefined ? [] : [[k, c.req.query(k)!]]))).toString();
 
   app.get('/users/:id/card.svg', async (c) => {
-    const { svg, state, cache } = await cardFor(c.req.param('id'), optionsFor(c, c.req.param('id')));
+    // patient=0 (the overlay): a slow picture doesn't hold the card back, X-Picture says it is still on its way
+    const { svg, state, cache, late } = await cardFor(c.req.param('id'), optionsFor(c, c.req.param('id')), c.req.query('patient') === '0' ? PICTURE_PATIENCE_MS : undefined);
+    if (late) c.header('X-Picture', 'late');
     c.header('Content-Type', 'image/svg+xml; charset=utf-8');
     c.header('Cache-Control', cache);
     c.header('Content-Security-Policy', CARD_CSP);

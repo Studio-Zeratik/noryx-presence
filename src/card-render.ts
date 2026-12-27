@@ -182,6 +182,34 @@ export function clip(s: string, max: number): string {
   return `${out}…`;
 }
 
+/** How wide Poppins draws each character from space to "~", in hundredths of the font size (read from assets/fonts) */
+const POPPINS = {
+  regular: '27 30 29 84 62 76 74 16 45 45 49 68 20 55 21 48 63 32 58 59 63 63 64 55 63 63 21 26 56 72 54 52 101 67 61 77 71 51 50 78 69 25 53 60 43 86 70 79 58 79 61 59 54 68 68 98 62 58 54 42 66 42 63 73 26 68 68 61 68 62 33 68 64 25 25 52 25 103 64 64 68 68 37 52 36 64 56 82 48 56 46 46 29 46 52'.split(' ').map(Number),
+  bold: '21 39 41 90 66 87 80 22 48 48 53 63 29 58 28 45 65 38 57 61 68 65 64 54 65 62 28 35 55 70 54 54 108 74 66 76 73 54 55 76 73 30 58 70 48 92 75 79 62 79 65 62 59 71 73 105 72 67 60 51 80 51 71 78 29 68 68 61 68 62 36 68 67 30 29 62 30 106 67 64 68 68 43 56 41 67 63 87 59 63 50 50 29 50 64'.split(' ').map(Number),
+};
+type Weight = keyof typeof POPPINS;
+
+/** The width of a text on the card, in pixels. A letter with an accent is as wide as without it. */
+export function textWidth(s: string, size: number, weight: Weight = 'regular'): number {
+  let total = 0;
+  for (const ch of s.normalize('NFC')) {
+    const known = POPPINS[weight][(ch.normalize('NFD').codePointAt(0) ?? 0) - 32];
+    total += known ?? (WIDE.test(ch) ? 105 : ch === '·' ? 30 : 76);
+  }
+  return (total * size) / 100;
+}
+
+/** Cuts a text to what fits in `max` pixels: the room is used to the end, and a character is never split */
+export function fit(s: string, max: number, size: number, weight: Weight = 'regular'): string {
+  if (textWidth(s, size, weight) <= max) return s;
+  let out = '';
+  for (const ch of s) {
+    if (out && textWidth(`${out}${ch}…`, size, weight) > max) break;
+    out += ch;
+  }
+  return `${out.trimEnd()}…`;
+}
+
 type Act = CardPresence['activities'][number];
 const verbOf = (a: Act, lang: Lang) => {
   const t = T[lang];
@@ -293,6 +321,8 @@ export function renderCard(p: CardPresence, o: CardOptions, images: { avatar: st
   const art = images.art;
   const textMax = art ? 30 : 40;
   const x = 118;
+  /** The room for the activity line, up to the picture or the edge */
+  const room = art ? 240 : 320;
 
   let label = '';
   let main = '';
@@ -312,7 +342,7 @@ export function renderCard(p: CardPresence, o: CardOptions, images: { avatar: st
       // The bar keeps filling by itself until the song ends
       const grow = left > 0 ? `<animate attributeName="width" from="${filled.toFixed(2)}" to="${width}" dur="${left.toFixed(2)}s" fill="freeze"/>` : '';
       progress = `<rect x="${x}" y="114" width="${width}" height="3" rx="1.5" fill="${pal.ink}" fill-opacity=".1"/>
-  <rect x="${x}" y="114" width="${filled.toFixed(2)}" height="3" rx="1.5" fill="${accent}">${grow}</rect>`;
+  <rect class="bar" x="${x}" y="114" width="${filled.toFixed(2)}" height="3" rx="1.5" fill="${accent}">${grow}</rect>`;
     }
   } else if (game) {
     label = verbOf(game, o.lang);
@@ -329,14 +359,17 @@ export function renderCard(p: CardPresence, o: CardOptions, images: { avatar: st
     if (!o.hide.has('hint')) hint = status === 'offline' ? t.maybeInvisible : t.maybeHidden;
   }
 
+  // What is left of the line goes to the artist or the game's details, when a few letters fit
+  const title = fit(main, room, 13, 'bold');
+  const left = room - textWidth(title, 13, 'bold') - textWidth('  · ', 13);
   // Without any activity line, the name and status are centred vertically.
   const bare = !label && !main;
   const nameY = bare ? 60 : 42;
   const pillY = bare ? 70 : 50;
   const activity = label
     ? `<text x="${x}" y="${progress ? 86 : 90}" font-family="${FONT}" font-size="9.5" font-weight="700" letter-spacing="1" fill="${accent}">${escapeXml(clip(label.toUpperCase(), textMax + 4))}</text>
-  <text x="${x}" y="${progress ? 104 : 108}" font-family="${FONT}" font-size="13" fill="${pal.muted}"><tspan font-weight="700" fill="${pal.text}">${escapeXml(clip(main, textMax))}</tspan>${
-        sub && widthOfText(main) < textMax - 4 ? `<tspan>&#160;· ${escapeXml(clip(sub, textMax - widthOfText(main) - 3))}</tspan>` : ''
+  <text x="${x}" y="${progress ? 104 : 108}" font-family="${FONT}" font-size="13" fill="${pal.muted}"><tspan font-weight="700" fill="${pal.text}">${escapeXml(title)}</tspan>${
+        sub && left >= 40 ? `<tspan>&#160;· ${escapeXml(fit(sub, left, 13))}</tspan>` : ''
       }</text>`
     : main
       ? `<text x="${x}" y="${hint ? 91 : 100}" font-family="${FONT}" font-size="13" fill="${hint ? pal.text : pal.muted}">${escapeXml(main)}</text>${
@@ -391,7 +424,7 @@ function renderCompact(p: CardPresence, o: CardOptions, avatar: string | null, n
     18,
     `${avatarBlock(o, avatar, status, 32, 32, 19)}
   <text x="66" y="29" font-family="${FONT}" font-size="15" font-weight="800" fill="${pal.text}">${escapeXml(clip(p.discord_user.display_name, 18))}</text>
-  <text x="66" y="47" font-family="${FONT}" font-size="11.5" fill="${color}">${escapeXml(clip(line, 36))}</text>`,
+  <text x="66" y="47" font-family="${FONT}" font-size="11.5" fill="${color}">${escapeXml(fit(line, 258, 11.5))}</text>`,
     { x: 324, y: 20, size: 9 },
   );
 }
@@ -415,16 +448,18 @@ const CLOCK_SECONDS = 900;
  * time the card was drawn at.
  */
 function runningClock(x: number, y: number, done: number, total: number, fill: string): string {
-  const attrs = `x="${x}" y="${y}" font-family="${FONT}" font-size="10" fill="${fill}"`;
+  const attrs = `x="${x}" y="${y}"`;
+  // The look is said once for all of them: a song has hundreds of seconds
+  const group = (inside: string) => `<g class="clock" font-family="${FONT}" font-size="10" fill="${fill}">${inside}</g>`;
   const first = Math.floor(done / 1000);
   const last = Math.min(Math.floor(total / 1000), first + CLOCK_SECONDS);
-  if (last <= first) return `<text ${attrs}>${clock(done)}</text>`;
+  if (last <= first) return group(`<text ${attrs}>${clock(done)}</text>`);
   const at = (second: number) => ((second * 1000 - done) / 1000).toFixed(2);
   const parts = [`<text ${attrs}>${clock(done)}<set attributeName="visibility" to="hidden" begin="${at(first + 1)}s"/></text>`];
   for (let sec = first + 1; sec <= last; sec++) {
     parts.push(`<text ${attrs} visibility="hidden">${clock(sec * 1000)}<set attributeName="visibility" to="visible" begin="${at(sec)}s"${sec < last ? ' dur="1s"' : ''}/></text>`);
   }
-  return parts.join('');
+  return group(parts.join(''));
 }
 
 /** A small Spotify-style mark: a green disc with three arcs */
@@ -443,7 +478,6 @@ function renderSpotify(p: CardPresence, o: CardOptions, images: { avatar: string
   const showArt = !o.hide.has('art');
   const x = showArt ? 112 : 24;
   const width = 436 - x;
-  const max = showArt ? 30 : 38;
   const art = showArt
     ? images.art && song
       ? `<clipPath id="art"><rect x="16" y="16" width="80" height="80" rx="14"/></clipPath>
@@ -465,23 +499,25 @@ function renderSpotify(p: CardPresence, o: CardOptions, images: { avatar: string
       // The bar keeps filling by itself until the song ends, wherever the card is shown (an <img> plays it too)
       const grow = left > 0 ? `<animate attributeName="width" from="${filled.toFixed(2)}" to="${width}" dur="${left.toFixed(2)}s" fill="freeze"/>` : '';
       bar = `<rect x="${x}" y="80" width="${width}" height="4" rx="2" fill="${pal.ink}" fill-opacity=".1"/>
-  <rect x="${x}" y="80" width="${filled.toFixed(2)}" height="4" rx="2" fill="${accent}">${grow}</rect>${
+  <rect class="bar" x="${x}" y="80" width="${filled.toFixed(2)}" height="4" rx="2" fill="${accent}">${grow}</rect>${
     o.hide.has('elapsed')
       ? ''
       : `
-  ${o.still ? `<text x="${x}" y="99" font-family="${FONT}" font-size="10" fill="${pal.faint}">${clock(done)}</text>` : runningClock(x, 99, done, total, pal.faint)}
-  <text x="${x + width}" y="99" text-anchor="end" font-family="${FONT}" font-size="10" fill="${pal.faint}">${clock(total)}</text>`
+  ${o.still ? `<text x="${x}" y="99" font-family="${FONT}" font-size="10" fill="${pal.muted}">${clock(done)}</text>` : runningClock(x, 99, done, total, pal.muted)}
+  <text x="${x + width}" y="99" text-anchor="end" font-family="${FONT}" font-size="10" fill="${pal.muted}">${clock(total)}</text>`
   }`;
     }
     const artist = song.artist.replace(/;/g, ',');
     // The album, when it says more than the song's own name (a single is often named after its song)
     const album = song.album && song.album.trim().toLowerCase() !== song.song.trim().toLowerCase() ? song.album.trim() : '';
     const by = artist && album ? `${artist} · ${album}` : artist || album;
+    // A long title is written a little smaller before it is cut
+    const size = [16, 15, 14, 13].find((n) => textWidth(song.song, n, 'bold') <= width) ?? 13;
     body = `${art}
   ${spotifyMark(x + 7, 31, o.theme)}
   <text x="${x + 20}" y="35" font-family="${FONT}" font-size="9.5" font-weight="700" letter-spacing="1" fill="${accent}">${escapeXml(t.onSpotify.toUpperCase())}</text>
-  <text x="${x}" y="56" font-family="${FONT}" font-size="16" font-weight="800" fill="${pal.text}">${escapeXml(clip(song.song, max))}</text>
-  <text x="${x}" y="72" font-family="${FONT}" font-size="12" fill="${pal.muted}">${escapeXml(clip(by, max + 8))}</text>
+  <text x="${x}" y="56" font-family="${FONT}" font-size="${size}" font-weight="800" fill="${pal.text}">${escapeXml(fit(song.song, width, size, 'bold'))}</text>
+  <text x="${x}" y="72" font-family="${FONT}" font-size="12" fill="${pal.muted}">${escapeXml(fit(by, width, 12))}</text>
   ${bar}`;
   } else {
     const hint = o.hide.has('hint') ? '' : status === 'offline' ? t.maybeInvisible : t.noMusic;
@@ -489,7 +525,7 @@ function renderSpotify(p: CardPresence, o: CardOptions, images: { avatar: string
   ${spotifyMark(x + 7, 31, o.theme)}
   <text x="${x + 20}" y="35" font-family="${FONT}" font-size="9.5" font-weight="700" letter-spacing="1" fill="${pal.faint}">SPOTIFY</text>
   <text x="${x}" y="${hint ? 56 : 60}" font-family="${FONT}" font-size="15" font-weight="800" fill="${pal.text}">${escapeXml(t.notListening)}</text>
-  <text x="${x}" y="${hint ? 74 : 80}" font-family="${FONT}" font-size="12" fill="${pal.muted}">${escapeXml(clip(p.discord_user.display_name, max))}<tspan fill="${pal.status[status]}">&#160;· ${escapeXml(t[status])}</tspan></text>
+  <text x="${x}" y="${hint ? 74 : 80}" font-family="${FONT}" font-size="12" fill="${pal.muted}">${escapeXml(clip(p.discord_user.display_name, 28))}<tspan fill="${pal.status[status]}">&#160;· ${escapeXml(t[status])}</tspan></text>
   ${hint ? `<text x="${x}" y="93" font-family="${FONT}" font-size="10.5" fill="${pal.muted}">${escapeXml(hint)}</text>` : ''}`;
   }
   return frame(o, status, 460, 112, 20, body, { x: 438, y: 24, size: 11 });
