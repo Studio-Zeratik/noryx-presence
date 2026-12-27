@@ -24,6 +24,12 @@ export interface PresenceConfig {
   guildIds: string[];
 }
 
+/** Where people's choices are read, and the secret shared with NoryxBot (choices.ts) */
+export interface ChoicesLink {
+  url: string;
+  secret: string;
+}
+
 export const config = {
   logLevel: ((): LogLevel => {
     const v = value('LOG_LEVEL') ?? 'info';
@@ -48,6 +54,16 @@ export const config = {
     const id = value('PRESENCE_CLIENT_ID');
     if (id && !/^\d{17,20}$/.test(id)) throw new ConfigError('PRESENCE_CLIENT_ID must be the Application ID from the Discord Developer Portal.');
     return id;
+  },
+
+  /** The look and the privacy people chose on NoryxBot's dashboard; null: not used, everyone has the defaults */
+  choices(): ChoicesLink | null {
+    const secret = value('PRESENCE_LINK_SECRET');
+    if (!secret) return null;
+    if (secret.length < 32) throw new ConfigError('PRESENCE_LINK_SECRET must be 32 characters or more, the same as on NoryxBot.');
+    const url = value('PRESENCE_LINK_URL') ?? 'https://api.noryxbot.com/link/presence/settings';
+    if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])/.test(url)) throw new ConfigError('PRESENCE_LINK_URL must be an https:// address.');
+    return { url, secret };
   },
 
   port(): number {

@@ -85,11 +85,27 @@ export function presenceRoutes(tracker: PresenceTracker) {
     const key = [data ? id : state, data?.updated_at ?? 0, opts.lang, opts.theme, opts.accent, opts.size, [...opts.hide].sort().join(',')].join('|');
     return { svg: data ? await presenceCard(data, opts) : notTrackedCard(opts, state === 'starting'), state, cache, key };
   };
-  // Options: ?lang=en|fr&theme=dark|light|midnight|glass|clear&accent=lime|coral|blue|violet|pink|cyan|rrggbb&size=card|compact|spotify&hide=activity,spotify,elapsed,art,custom,hint
-  const optionsOf = (c: { req: { query(name: string): string | undefined } }) => parseCardOptions({ get: (name) => c.req.query(name) });
+  // Options: ?lang=en|fr&theme=dark|light|midnight|glass|clear&accent=lime|coral|blue|violet|pink|cyan|rrggbb&size=card|compact|spotify&hide=activity,spotify,elapsed,art,custom,hint&style=panel
+  type Asked = { req: { query(name: string): string | undefined } };
+  const optionsOf = (c: Asked) => parseCardOptions({ get: (name) => c.req.query(name) });
+  /**
+   * With style=panel, the look is the one the person saved on their dashboard, wherever the card was pasted. What the
+   * address itself says still wins (theme, accent), and what it hides stays hidden too.
+   */
+  const followsPanel = (c: Asked) => c.req.query('style') === 'panel';
+  const optionsFor = (c: Asked, id: string) => {
+    const look = followsPanel(c) ? tracker.look(id) : null;
+    if (!look) return optionsOf(c);
+    return parseCardOptions({
+      get: (name) => (name === 'hide' ? `${look.hide},${c.req.query('hide') ?? ''}` : (c.req.query(name) ?? (name === 'theme' ? look.theme : name === 'accent' ? look.accent : undefined))),
+    });
+  };
+  /** The overlay asks for its card again and again: with style=panel, it says so, and follows the look as it changes */
+  const PANEL_QUERY = ['style', 'lang', 'theme', 'accent', 'size', 'hide'];
+  const panelQuery = (c: Asked) => new URLSearchParams(PANEL_QUERY.flatMap((k) => (c.req.query(k) === undefined ? [] : [[k, c.req.query(k)!]]))).toString();
 
   app.get('/users/:id/card.svg', async (c) => {
-    const { svg, state, cache } = await cardFor(c.req.param('id'), optionsOf(c));
+    const { svg, state, cache } = await cardFor(c.req.param('id'), optionsFor(c, c.req.param('id')));
     c.header('Content-Type', 'image/svg+xml; charset=utf-8');
     c.header('Cache-Control', cache);
     c.header('Content-Security-Policy', CARD_CSP);
@@ -98,7 +114,7 @@ export function presenceRoutes(tracker: PresenceTracker) {
   });
 
   app.get('/users/:id/card.png', async (c) => {
-    const { svg, state, cache, key } = await cardFor(c.req.param('id'), { ...optionsOf(c), still: true });
+    const { svg, state, cache, key } = await cardFor(c.req.param('id'), { ...optionsFor(c, c.req.param('id')), still: true });
     c.header('Content-Type', 'image/png');
     c.header('Cache-Control', cache);
     c.header('X-Presence', state);
@@ -118,7 +134,7 @@ export function presenceRoutes(tracker: PresenceTracker) {
   app.get('/users/:id/overlay', (c) => {
     const id = c.req.param('id');
     if (!SNOWFLAKE.test(id)) return c.text('Not a Discord user ID', 400);
-    const { html, nonce } = overlayPage(optionsOf(c), id, c.req.query('autohide') === '1');
+    const { html, nonce } = overlayPage(optionsFor(c, id), id, c.req.query('autohide') === '1', undefined, followsPanel(c) ? panelQuery(c) : undefined);
     c.header('Cache-Control', 'no-store');
     c.header('Content-Security-Policy', `default-src 'none'; img-src data:; font-src 'self'; connect-src 'self'${socketSources(c)}; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'`);
     return c.html(html);

@@ -77,6 +77,10 @@ Markdown (GitHub profile README):
 | `accent` | `lime`, `coral`, `blue`, `violet`, `pink`, `cyan`, or any colour as six characters (`ff8800`), adjusted when it would be unreadable | `lime` |
 | `size` | `card`, `compact`, `spotify` (only the music, 460 × 112) | `card` |
 | `hide` | any of `activity`, `spotify`, `elapsed`, `art`, `custom`, `hint` (the line that explains an empty card), comma-separated | — |
+| `style` | `panel`: the theme, colour and hidden parts you saved on [your dashboard](https://app.noryxbot.com/#/presence) | — |
+
+**Change it once, everywhere.** With `style=panel`, the card follows what you save on your NoryxBot dashboard, wherever you pasted it
+(the overlay too, within seconds, without touching OBS). What the address itself says still wins, so one place can keep its own `theme`.
 
 To see every look without an ID: `/v1/example/card.svg`, with the same options plus `show` (`game`, `spotify`, `custom`, `quiet`).
 
@@ -230,6 +234,11 @@ More in [`examples/`](examples/).
 Only people who joined one of the two servers are tracked, by their own choice. What is kept: Discord ID,
 username, display name, avatar, status, devices in use, activities, Spotify track and custom status.
 **In memory only**: nothing is written to disk, and it is gone as soon as the person leaves both servers.
+
+On [your NoryxBot dashboard](https://app.noryxbot.com/#/presence), you can hide your games, your music or your custom status
+everywhere at once (API, socket, cards, overlays), or turn your presence off without leaving the server: to everyone, you are then the
+same as someone who is not tracked. NoryxBot keeps these choices; this service reads them every ten seconds and holds them in memory.
+
 Visitor addresses are used in memory for the rate limits, never stored. Full policy:
 [noryxbot.com/bot/privacy](https://noryxbot.com/bot/privacy/).
 
@@ -261,6 +270,9 @@ npm run build && npm start
 
 The home page can fill in people's Discord ID for them ("Continue with Discord"): add your address in the Discord Developer
 Portal (OAuth2 → Redirects) and set `PRESENCE_CLIENT_ID`. The browser asks Discord directly; the service never sees that access.
+
+The choices made on NoryxBot's dashboard (`style=panel`, hidden parts) need a private link with it (`PRESENCE_LINK_SECRET`, see
+`src/choices.ts`). Without it, everyone has the defaults and everything else works.
 
 Put it behind a reverse proxy with HTTPS: forward WebSocket upgrades on `/socket`, and always set
 `CF-Connecting-IP` to the visitor's address (the rate limits use it), so nobody can choose their own.

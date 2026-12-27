@@ -6,14 +6,18 @@
  *
  * Discord sends one presence per server, and they can differ: activity sharing is set server by server, and a custom
  * status may be left out of one server only (profile privacy). So each server's version is kept, and put together.
+ *
+ * What the person chose on their dashboard (choices.ts) is applied here, before anything is shown: someone who turned
+ * their presence off is, for everyone, the same as someone who is not tracked.
  */
 import { EventEmitter } from 'node:events';
-import { mergePresences, samePresence, type PresenceData } from './snapshot.js';
+import type { Choices } from './choices.js';
+import { mergePresences, samePresence, withoutHidden, type PresenceData } from './snapshot.js';
 
 interface TrackerEvents {
   /** New or changed presence */
   update: [userId: string, data: PresenceData];
-  /** The person is no longer tracked (left every allowed server) */
+  /** The person is no longer shown (left every allowed server, or turned their presence off) */
   remove: [userId: string];
 }
 
@@ -23,8 +27,41 @@ export class PresenceTracker extends EventEmitter<TrackerEvents> {
   /** userId → allowed servers they are in → their presence as that server shows it (the latest received is last) */
   private readonly memberships = new Map<string, Map<string, PresenceData>>();
 
-  /** False until the members were read once: until then, someone unknown may simply not be loaded yet */
-  ready = false;
+  private choices: ReadonlyMap<string, Choices> = new Map();
+  /** True while people's choices are expected but not read yet: nobody is shown, someone may have asked not to be */
+  private waiting = false;
+  private membersRead = false;
+
+  /** False until the members (and the choices, when there are some to read) were read once: until then, someone unknown may simply not be loaded yet */
+  get ready(): boolean {
+    return this.membersRead && !this.waiting;
+  }
+  set ready(read: boolean) {
+    this.membersRead = read;
+  }
+
+  /** People's choices are about to be read: nobody is shown until setChoices */
+  waitForChoices(): void {
+    this.waiting = true;
+  }
+
+  /** What everyone chose, all at once. Whoever is not in it has the defaults. */
+  setChoices(next: ReadonlyMap<string, Choices>): void {
+    const before = this.choices;
+    const first = this.waiting;
+    this.choices = next;
+    this.waiting = false;
+    for (const [userId, guilds] of this.memberships) {
+      const a = JSON.stringify(before.get(userId) ?? null);
+      const b = JSON.stringify(next.get(userId) ?? null);
+      if (first || a !== b) this.refresh(userId, guilds, a !== b);
+    }
+  }
+
+  /** The look the person chose for their cards, in the words of the card's address */
+  look(userId: string): Choices['look'] | null {
+    return this.choices.get(userId)?.look ?? null;
+  }
 
   isTracked(userId: string): boolean {
     return this.memberships.has(userId);
@@ -60,8 +97,7 @@ export class PresenceTracker extends EventEmitter<TrackerEvents> {
     if (!guilds?.delete(guildId)) return;
     if (guilds.size === 0) {
       this.memberships.delete(userId);
-      this.data.delete(userId);
-      this.emit('remove', userId);
+      this.hide(userId);
     } else {
       // What only that server showed goes with it
       this.refresh(userId, guilds);
@@ -78,10 +114,21 @@ export class PresenceTracker extends EventEmitter<TrackerEvents> {
     for (const userId of [...this.memberships.keys()]) this.leave(userId, guildId);
   }
 
-  private refresh(userId: string, guilds: Map<string, PresenceData>): void {
-    const next = mergePresences([...guilds.values()].reverse());
+  private hide(userId: string): void {
+    if (this.data.delete(userId)) this.emit('remove', userId);
+  }
+
+  /** chosen: the person just changed their choices, so what shows them is drawn again even if they do the same thing */
+  private refresh(userId: string, guilds: Map<string, PresenceData>, chosen = false): void {
+    if (this.waiting) return;
+    const hidden = this.choices.get(userId)?.hidden;
+    if (hidden?.off) return this.hide(userId);
+    const merged = mergePresences([...guilds.values()].reverse());
+    let next = hidden ? withoutHidden(merged, hidden) : merged;
     const before = this.data.get(userId);
-    if (before && samePresence(before, next)) return;
+    if (before && !chosen && samePresence(before, next)) return;
+    // A picture is kept by this time (png.ts): one drawn before the choice must not come back
+    if (chosen) next = { ...next, updated_at: Math.max(Date.now(), (before?.updated_at ?? 0) + 1) };
     this.data.set(userId, next);
     this.emit('update', userId, next);
   }
